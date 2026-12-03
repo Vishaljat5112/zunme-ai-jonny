@@ -90,7 +90,7 @@ export const AdminDashboardPage: React.FC = () => {
           <div className="metric-value">{pendingReviewsCount}</div>
           <div className="metric-label">Pending Creator Submissions</div>
           <div style={{ fontSize: '11px', color: '#94A3B8' }}>
-            Awaiting operational review & approval
+            Awaiting review & approval
           </div>
         </div>
 
