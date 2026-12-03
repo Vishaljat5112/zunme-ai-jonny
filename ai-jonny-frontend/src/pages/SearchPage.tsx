@@ -39,6 +39,7 @@ export const SearchPage: React.FC = () => {
   const {
     searchResult,
     isSearching,
+    searchError,
     executeSearch,
     clearSearch,
     saveToLibrary,
@@ -498,6 +499,23 @@ export const SearchPage: React.FC = () => {
         </div>
       )}
 
+      {/* Error State */}
+      {searchError && !isSearching && (
+        <div
+          className="glass-panel"
+          style={{
+            marginTop: '16px',
+            padding: '16px 20px',
+            border: '1px solid #FECACA',
+            background: '#FEF2F2',
+            color: '#B91C1C',
+            borderRadius: '12px'
+          }}
+        >
+          <strong>Search failed:</strong> {searchError}
+        </div>
+      )}
+
       {/* Results View */}
       {searchResult && !isSearching && (
         <div className="research-results-container">
@@ -607,7 +625,11 @@ export const SearchPage: React.FC = () => {
                 <span>AI Research Synthesis</span>
               </div>
               <div className="flex items-center gap-2">
-                <span className="badge badge-success">Grounding Verified</span>
+                {searchResult.sources.length > 0 ? (
+                  <span className="badge badge-success">Grounding Verified</span>
+                ) : (
+                  <span className="badge badge-neutral">Local Workspace Index</span>
+                )}
                 <span className="badge badge-neutral" style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
                   <Clock size={11} />
                   <span>{searchResult.timestamp}</span>
@@ -647,38 +669,90 @@ export const SearchPage: React.FC = () => {
                 <span>Verified Sources ({searchResult.sources.length})</span>
               </div>
               <span style={{ fontSize: '12px', color: 'var(--color-text-tertiary)' }}>
-                Real external references
+                {searchResult.sources.length > 0 ? 'Real external references' : 'No external web sources returned'}
               </span>
             </div>
 
-            <div className="sources-grid">
-              {searchResult.sources.map((source) => (
-                <a
-                  key={source.id}
-                  href={source.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="source-card"
-                >
-                  <div className="source-meta-row">
-                    <span className="source-domain flex items-center gap-1">
-                      <Globe size={12} />
-                      <span>{source.domain}</span>
-                    </span>
-                    {source.publishedDate && (
-                      <span className="source-date">{source.publishedDate}</span>
-                    )}
+            {searchResult.sources.length === 0 ? (
+              <div
+                style={{
+                  padding: '16px',
+                  borderRadius: '10px',
+                  background: '#F8FAFC',
+                  border: '1px solid #E2E8F0',
+                  color: '#475569',
+                  fontSize: '13px'
+                }}
+              >
+                No live web citations were returned for this query (web search provider may be unconfigured or returned zero external matches).
+              </div>
+            ) : (
+              <div className="sources-grid">
+                {searchResult.sources.map((source) => (
+                  <a
+                    key={source.id}
+                    href={source.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="source-card"
+                  >
+                    <div className="source-meta-row">
+                      <span className="source-domain flex items-center gap-1">
+                        <Globe size={12} />
+                        <span>{source.domain}</span>
+                      </span>
+                      {source.publishedDate && (
+                        <span className="source-date">{source.publishedDate}</span>
+                      )}
+                    </div>
+
+                    <h4 className="source-headline">
+                      <span>{source.title}</span>
+                      <ExternalLink size={13} style={{ opacity: 0.6 }} />
+                    </h4>
+
+                    <p className="source-snippet">"{source.snippet}"</p>
+                  </a>
+                ))}
+              </div>
+            )}
+
+            {((searchResult.conversations && searchResult.conversations.length > 0) ||
+              (searchResult.messages && searchResult.messages.length > 0)) && (
+              <div style={{ marginTop: '16px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                <div style={{ fontSize: '13px', fontWeight: 700, color: '#111625' }}>
+                  Matching Workspace Conversations &amp; Messages ({(searchResult.conversations?.length || 0) + (searchResult.messages?.length || 0)})
+                </div>
+                {(searchResult.conversations || []).map((c) => (
+                  <div
+                    key={c.id}
+                    style={{
+                      padding: '10px 14px',
+                      borderRadius: '8px',
+                      background: '#FFFFFF',
+                      border: '1px solid #E2E8F0',
+                      fontSize: '13px'
+                    }}
+                  >
+                    <strong>Conversation:</strong> {c.title}
                   </div>
-
-                  <h4 className="source-headline">
-                    <span>{source.title}</span>
-                    <ExternalLink size={13} style={{ opacity: 0.6 }} />
-                  </h4>
-
-                  <p className="source-snippet">"{source.snippet}"</p>
-                </a>
-              ))}
-            </div>
+                ))}
+                {(searchResult.messages || []).map((m) => (
+                  <div
+                    key={m.message_id}
+                    style={{
+                      padding: '10px 14px',
+                      borderRadius: '8px',
+                      background: '#FFFFFF',
+                      border: '1px solid #E2E8F0',
+                      fontSize: '13px'
+                    }}
+                  >
+                    <strong>{m.conversation_title || 'Chat'}:</strong> {m.snippet.slice(0, 180)}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* ============================================================ */}

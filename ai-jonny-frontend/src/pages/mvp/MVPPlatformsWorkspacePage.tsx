@@ -26,6 +26,7 @@ import {
   ArrowRight
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { aiService } from '../../services/aiService';
 import { useNavigate, useParams } from 'react-router-dom';
 import './MVPPlatformsWorkspacePage.css';
 
@@ -845,24 +846,44 @@ export const MVPPlatformsWorkspacePage: React.FC = () => {
     setSaved(false);
   };
 
-  const handleGenerate = () => {
+  const handleGenerate = async () => {
     setIsGenerating(true);
     setCopied(false);
     setSaved(false);
 
-    setTimeout(() => {
-      setIsGenerating(false);
+    const activeMode = currentConfig.modes.find((m) => m.id === toolMode)?.label || toolMode;
+    const effectiveTopic = topic.trim() || currentConfig.defaultTopic;
 
-      const basePreset = currentConfig.presets[toolMode] || currentConfig.presets.primary;
-      const customHeadline = topic.trim() ? topic : basePreset.headline;
+    try {
+      const res = await aiService.generateCompletion(
+        `Platform: ${currentPlatform.name}\nObjective/Mode: ${activeMode}\nTopic/Theme: ${effectiveTopic}\nNiche: ${niche}\nTone: ${tone}\nTarget Audience: ${targetAudience || currentConfig.defaultAudience}\n\nGenerate structured, ready-to-publish ${currentPlatform.name} content specifications and copy.`,
+        {
+          systemPrompt: `You are Zunme AI ${currentPlatform.name} Strategist. Output clear markdown sections tailored to ${currentPlatform.name}.`,
+          context: 'MVP_BUILDER'
+        }
+      );
+
+      if (!res.success || !res.content) {
+        throw new Error(res.error || 'AI provider returned empty output.');
+      }
 
       setGeneratedResult({
-        ...basePreset,
-        headline: customHeadline
+        headline: effectiveTopic,
+        sections: [
+          {
+            title: `${currentPlatform.name} — ${activeMode}`,
+            badge: 'AI Generated',
+            content: res.content
+          }
+        ]
       });
-
-      showToast(`Generated custom ${currentPlatform.name} assets using Zunme AI!`, 'success');
-    }, 600);
+      showToast(`Generated ${currentPlatform.name} assets using Zunme AI!`, 'success');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'AI provider unavailable for MVP generation.';
+      showToast(msg, 'error');
+    } finally {
+      setIsGenerating(false);
+    }
   };
 
   const handleCopy = () => {
@@ -875,16 +896,17 @@ export const MVPPlatformsWorkspacePage: React.FC = () => {
     setTimeout(() => setCopied(false), 2500);
   };
 
-  const handleSaveToLibrary = () => {
-    saveToLibrary({
+  const handleSaveToLibrary = async () => {
+    const ok = await saveToLibrary({
       title: `${currentPlatform.name}: ${generatedResult.headline.slice(0, 45)}...`,
       contentType: 'MARKETING',
       content: generatedResult.sections.map((s) => `${s.title}:\n${s.content}`).join('\n\n'),
       previewText: generatedResult.headline,
       tags: [currentPlatform.name.toLowerCase(), 'mvp-suite', niche.toLowerCase()]
     });
-    setSaved(true);
-    showToast('Saved to My Library successfully!', 'success');
+    if (ok) {
+      setSaved(true);
+    }
   };
 
   const handleSendToZBox = () => {

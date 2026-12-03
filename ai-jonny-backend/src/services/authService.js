@@ -243,5 +243,63 @@ export class AuthService {
     );
     return rows[0] || null;
   }
+
+  static computeInitials(name) {
+    const words = (name || '').trim().split(/\s+/).filter(Boolean);
+    if (words.length >= 2) return (words[0][0] + words[1][0]).toUpperCase();
+    if (words.length === 1 && words[0].length >= 2) return words[0].slice(0, 2).toUpperCase();
+    if (words.length === 1) return words[0][0].toUpperCase() + 'I';
+    return 'KU';
+  }
+
+  /**
+   * Update authenticated user's display name in MySQL.
+   */
+  static async updateProfile(userId, { name }) {
+    const cleanName = typeof name === 'string' ? name.trim() : '';
+    if (!cleanName || cleanName.length > 100) {
+      throw new Error('Full name must be between 1 and 100 characters.');
+    }
+    const initials = this.computeInitials(cleanName);
+    const pool = getPool();
+    const [result] = await pool.query(
+      'UPDATE users SET name = ?, avatar_initials = ? WHERE id = ?',
+      [cleanName, initials, userId]
+    );
+    if (result.affectedRows === 0) {
+      throw new Error('User account not found.');
+    }
+    const updated = await this.getUserById(userId);
+    return {
+      ...updated,
+      role: this.normalizeRole(updated.role)
+    };
+  }
+
+  /**
+   * Change password for an authenticated user with an existing password_hash.
+   */
+  static async changePassword(userId, { currentPassword, newPassword }) {
+    if (!currentPassword || typeof currentPassword !== 'string') {
+      throw new Error('Current password is required.');
+    }
+    if (!newPassword || typeof newPassword !== 'string' || newPassword.length < 8) {
+      throw new Error('New password must be at least 8 characters long.');
+    }
+    const pool = getPool();
+    const [rows] = await pool.query('SELECT id, password_hash FROM users WHERE id = ?', [userId]);
+    if (!rows || rows.length === 0) {
+      throw new Error('User account not found.');
+    }
+    if (!rows[0].password_hash) {
+      throw new Error('Password changes are not supported for passwordless demo accounts.');
+    }
+    if (!this.verifyPassword(currentPassword, rows[0].password_hash)) {
+      throw new Error('Current password is incorrect.');
+    }
+    const nextHash = this.hashPassword(newPassword);
+    await pool.query('UPDATE users SET password_hash = ? WHERE id = ?', [nextHash, userId]);
+    return { success: true, message: 'Password updated successfully.' };
+  }
 }
 

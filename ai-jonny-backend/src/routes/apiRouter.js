@@ -44,7 +44,6 @@ export const apiRouter = Router();
 apiRouter.get('/health', HealthController.check);
 apiRouter.get('/models', ModelController.listModels);
 apiRouter.get('/images/health', ImageController.health);
-apiRouter.get('/images/file/:filename', ImageController.serveFile);
 apiRouter.get('/charts/status', ChartsAdminController.getStatus);
 apiRouter.get('/crm/status', CrmController.getStatus);
 
@@ -58,6 +57,8 @@ apiRouter.use(authMiddleware);
 
 // Current User Session Profile & RBAC Verification
 apiRouter.get('/auth/me', AuthController.me);
+apiRouter.patch('/auth/profile', requireAuth, AuthController.updateProfile);
+apiRouter.post('/auth/change-password', requireAuth, AuthController.changePassword);
 apiRouter.get('/auth/admin-check', requireRole('ADMIN', 'SUPER_ADMIN'), (req, res) => {
   res.json({ success: true, authorized: true, role: req.user.role });
 });
@@ -142,6 +143,7 @@ apiRouter.post('/seo/crawl', requireAuth, SeoCrawlerController.crawlUrl);
 
 // ComfyUI & Stable Diffusion 1.5 Image Generation
 apiRouter.post('/images/generate', requireAuth, ImageController.generateImage);
+apiRouter.get('/images/file/:filename', requireAuth, ImageController.serveFile);
 
 // Team Training & Knowledge Management Platform (Step 9)
 apiRouter.get('/knowledge/softwares', requireAuth, KnowledgeController.listSoftwares);

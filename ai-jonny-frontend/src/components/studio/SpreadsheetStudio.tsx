@@ -19,6 +19,7 @@ import {
   AlertCircle
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { aiService } from '../../services/aiService';
 import './StudioStyles.css';
 
 interface DemoDataset {
@@ -108,26 +109,65 @@ export const SpreadsheetStudio: React.FC = () => {
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      showToast(`Parsed ${file.name} successfully (CSV Ingested)`, 'success');
-      // For demo, switch to second dataset or simulate parsed data
-      setActiveDataset(DEMO_DATASETS[1]);
-    }
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const text = String(ev.target?.result || '');
+      const lines = text.split(/\r\n|\n/).filter((l) => l.trim().length > 0);
+      if (lines.length < 2) {
+        showToast('CSV file must have a header row and at least one data row.', 'error');
+        return;
+      }
+      const headers = lines[0].split(',').map((h) => h.trim().replace(/^["']|["']$/g, ''));
+      const rows = lines.slice(1).map((line) =>
+        line.split(',').map((c) => c.trim().replace(/^["']|["']$/g, ''))
+      );
+      setActiveDataset({
+        id: `uploaded-${Date.now()}`,
+        name: file.name,
+        category: 'Uploaded CSV',
+        headers,
+        rows,
+        summary: {
+          totalRecords: rows.length,
+          kpi1: { label: 'Columns', value: String(headers.length) },
+          kpi2: { label: 'Rows', value: String(rows.length) },
+          kpi3: { label: 'Source', value: 'CSV Upload' }
+        },
+        chartData: []
+      });
+      setAiReport(null);
+      showToast(`Parsed ${file.name} (${rows.length} rows)`, 'success');
+    };
+    reader.readAsText(file);
   };
 
-  const handleRunAiAnalysis = () => {
+  const handleRunAiAnalysis = async () => {
     setIsAnalyzing(true);
     setAiReport(null);
-    setTimeout(() => {
-      setIsAnalyzing(false);
-      setAiReport(
-        `### Zunme AI Automated Dataset Intelligence Report: ${activeDataset.name}\n\n` +
-        `• **High-Yield Channel Performance:** The data reveals that Amazon Sponsored placements yield the highest ROAS at 5.1x, followed closely by Instagram Reels at 4.6x. While TikTok Ads capture the largest impression volume (410k), their click-to-conversion rate requires landing page optimization.\n\n` +
-        `• **Optimization Recommendation:** Shift 20% of YouTube In-Stream ad budget ($620) towards Instagram Reels and Amazon Sponsored products. This reallocation will increase projected gross revenue by ~$3,400 with zero additional ad spend.\n\n` +
-        `• **Data Hygiene Status:** 100% of rows validated; 0 missing values detected; clean currency format verified.`
+    try {
+      const sample = [
+        activeDataset.headers.join(', '),
+        ...activeDataset.rows.slice(0, 15).map((r) => r.join(', '))
+      ].join('\n');
+      const res = await aiService.generateCompletion(
+        `Analyze dataset "${activeDataset.name}" (${activeDataset.rows.length} rows):\n${sample}`,
+        {
+          systemPrompt: 'You are AI Lytics Spreadsheet Engine. Provide concise, accurate insights based only on the provided rows.',
+          context: 'SPREADSHEETS'
+        }
       );
+      if (!res.success || !res.content) {
+        throw new Error(res.error || 'AI provider returned empty analysis.');
+      }
+      setAiReport(res.content);
       showToast('AI analysis completed!', 'success');
-    }, 800);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'AI provider unavailable for spreadsheet analysis.';
+      showToast(msg, 'error');
+    } finally {
+      setIsAnalyzing(false);
+    }
   };
 
   const handleSaveReport = () => {

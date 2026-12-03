@@ -24,6 +24,7 @@ import {
   Share2
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { aiService } from '../../services/aiService';
 import './CustomAgentsPage.css';
 
 export interface CustomAgent {
@@ -138,11 +139,42 @@ const PRESET_AGENTS: CustomAgent[] = [
 ];
 
 export const CustomAgentsPage: React.FC = () => {
-  const { showToast, saveToLibrary } = useApp();
+  const { user, libraryItems, showToast, saveToLibrary, deleteFromLibrary } = useApp();
 
   const [activeView, setActiveView] = useState<'catalog' | 'builder'>('catalog');
-  const [agentsList, setAgentsList] = useState<CustomAgent[]>(PRESET_AGENTS);
   const [selectedAgentForTest, setSelectedAgentForTest] = useState<CustomAgent>(PRESET_AGENTS[0]);
+
+  const savedCustomAgents = React.useMemo<CustomAgent[]>(() => {
+    return libraryItems
+      .filter((item) => item.contentType === 'AGENT')
+      .map((item) => {
+        const meta = (item.sourceMetadata || {}) as Partial<CustomAgent>;
+        return {
+          id: item.id,
+          name: item.title,
+          emoji: meta.emoji || '🤖',
+          avatarBg: meta.avatarBg || 'linear-gradient(135deg, #8B5CF6 0%, #6D28D9 100%)',
+          category: meta.category || 'Custom Agent',
+          description: item.previewText || meta.description || 'Saved custom agent.',
+          instructions: item.content || meta.instructions || '',
+          capabilities: meta.capabilities || {
+            webSearch: true,
+            codeInterpreter: false,
+            imageGeneration: false,
+            deepResearch: true
+          },
+          knowledgeFiles: Array.isArray(meta.knowledgeFiles) ? meta.knowledgeFiles : [],
+          conversationStarters: Array.isArray(meta.conversationStarters) ? meta.conversationStarters : [],
+          author: user?.fullName || 'You (Saved)',
+          isCustomCreated: true
+        };
+      });
+  }, [libraryItems, user?.fullName]);
+
+  const agentsList = React.useMemo<CustomAgent[]>(
+    () => [...savedCustomAgents, ...PRESET_AGENTS],
+    [savedCustomAgents]
+  );
 
   // Builder Form State
   const [builderName, setBuilderName] = useState('');
@@ -184,7 +216,7 @@ export const CustomAgentsPage: React.FC = () => {
     showToast(`Loaded ${agent.name} into Live Test Playground`, 'info');
   };
 
-  const handlePlaygroundSend = (e?: React.FormEvent) => {
+  const handlePlaygroundSend = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!playgroundInput.trim() || isAiResponding) return;
 
@@ -193,19 +225,30 @@ export const CustomAgentsPage: React.FC = () => {
     setPlaygroundInput('');
     setIsAiResponding(true);
 
-    setTimeout(() => {
-      setIsAiResponding(false);
-      let aiResponse = '';
-      if (selectedAgentForTest.id === 'agent-b2b-outreach') {
-        aiResponse = `**Synthesized Outreach Strategy:**\n\n**Subject Line:** 15-minute quick question regarding {{Company}}'s 2026 AI pipeline\n\n**Email Body:**\nHi {{FirstName}},\n\nNoticed {{Company}} is scaling its creator operations this quarter. Most engineering teams we partner with lose 8+ hours weekly hopping between disconnected research and drafting tools.\n\nZunme AI consolidates live web-grounded discovery and studio asset generation into one seamless canvas.\n\nOpen to reviewing our 2-minute architectural brief this Thursday at 10am?\n\nBest,\nAlex`;
-      } else if (selectedAgentForTest.id === 'agent-seo-cluster') {
-        aiResponse = `**Topical Cluster Taxonomy Blueprint:**\n\n1. **Core Pillar:** High-Authority AI Creator Hub (URL: /ai-creator-hub)\n2. **Supporting Cluster A:** Voice Grounded Search Telemetry (Targeting 24k Mo. Vol)\n3. **Supporting Cluster B:** B2B Cold Outreach Prompt Architecture\n4. **Internal Link Rule:** Every cluster links back to the core pillar with contextual anchor keywords. Zero orphan nodes detected.`;
-      } else {
-        aiResponse = `**Agent Output (${selectedAgentForTest.name}):**\n\nBased on your prompt "${userText}", I have applied the custom instructions and verified against the attached knowledge base (${selectedAgentForTest.knowledgeFiles.join(', ') || 'General Knowledge'}).\n\n- **Directive Adherence:** 100% verified\n- **Tone & Persona:** Optimized for ${selectedAgentForTest.category}\n- **Agentic Grounding:** Live web index citations active.`;
-      }
+    try {
+      const knowledgeHint = selectedAgentForTest.knowledgeFiles.length > 0
+        ? `\nReference files: ${selectedAgentForTest.knowledgeFiles.join(', ')}`
+        : '';
+      const res = await aiService.generateCompletion(userText, {
+        systemPrompt: `${selectedAgentForTest.instructions}${knowledgeHint}`,
+        webSearch: selectedAgentForTest.capabilities.webSearch,
+        context: 'CUSTOM_AGENT'
+      });
 
-      setPlaygroundMessages(prev => [...prev, { role: 'ai', text: aiResponse }]);
-    }, 800);
+      if (!res.success || !res.content) {
+        throw new Error(res.error || 'AI provider returned empty output.');
+      }
+      setPlaygroundMessages(prev => [...prev, { role: 'ai', text: res.content }]);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'AI provider is currently unavailable.';
+      setPlaygroundMessages(prev => [
+        ...prev,
+        { role: 'ai', text: `⚠️ Agent execution failed: ${msg}` }
+      ]);
+      showToast(msg, 'error');
+    } finally {
+      setIsAiResponding(false);
+    }
   };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -219,12 +262,36 @@ export const CustomAgentsPage: React.FC = () => {
     setBuilderFiles(prev => prev.filter(f => f !== fileName));
   };
 
-  const handleSaveCustomAgent = (e: React.FormEvent) => {
+  const handleSaveCustomAgent = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!builderName.trim()) {
       showToast('Please provide an Agent Name', 'error');
       return;
     }
+
+    const agentDescription = builderDescription.trim() || 'Zunme AI Agent built in Zunme Studio.';
+    const agentInstructions = builderInstructions.trim() || 'Act as a specialized assistant for this workspace.';
+    const starters = [builderStarter1, builderStarter2].filter(Boolean);
+
+    const saved = await saveToLibrary({
+      title: builderName.trim(),
+      contentType: 'AGENT',
+      content: agentInstructions,
+      previewText: agentDescription,
+      tags: ['custom-agent', builderCategory],
+      sourceMetadata: {
+        emoji: builderEmoji,
+        avatarBg: 'linear-gradient(135deg, #8B5CF6 0%, #6D28D9 100%)',
+        category: builderCategory,
+        description: agentDescription,
+        instructions: agentInstructions,
+        capabilities: builderCapabilities,
+        knowledgeFiles: builderFiles,
+        conversationStarters: starters
+      }
+    });
+
+    if (!saved) return;
 
     const newAgent: CustomAgent = {
       id: `custom-agent-${Date.now()}`,
@@ -232,25 +299,31 @@ export const CustomAgentsPage: React.FC = () => {
       emoji: builderEmoji,
       avatarBg: 'linear-gradient(135deg, #8B5CF6 0%, #6D28D9 100%)',
       category: builderCategory,
-      description: builderDescription.trim() || 'Zunme AI Agent built in Zunme Studio.',
-      instructions: builderInstructions.trim() || 'Act as a specialized assistant for this workspace.',
+      description: agentDescription,
+      instructions: agentInstructions,
       capabilities: builderCapabilities,
       knowledgeFiles: builderFiles,
-      conversationStarters: [builderStarter1, builderStarter2].filter(Boolean),
-      author: 'You (Custom Created)',
+      conversationStarters: starters,
+      author: user?.fullName || 'You (Saved)',
       isCustomCreated: true
     };
 
-    setAgentsList(prev => [newAgent, ...prev]);
     setSelectedAgentForTest(newAgent);
     setPlaygroundMessages([
       {
         role: 'ai',
-        text: `✨ Custom Agent "${newAgent.name}" successfully created and online! Instructions, knowledge base, and agentic tools are active.`
+        text: `✨ Custom Agent "${newAgent.name}" saved to your workspace! Test it with a prompt below.`
       }
     ]);
-    showToast(`Custom Agent "${newAgent.name}" saved!`, 'success');
     setActiveView('catalog');
+  };
+
+  const handleDeleteCustomAgent = async (agent: CustomAgent) => {
+    if (!agent.isCustomCreated) return;
+    await deleteFromLibrary(agent.id);
+    if (selectedAgentForTest.id === agent.id) {
+      setSelectedAgentForTest(PRESET_AGENTS[0]);
+    }
   };
 
   return (
@@ -361,14 +434,27 @@ export const CustomAgentsPage: React.FC = () => {
 
               <div className="agent-card-footer">
                 <span className="agent-author">{agent.author}</span>
-                <button
-                  type="button"
-                  className="btn-launch-agent"
-                  onClick={() => handleLaunchAgent(agent)}
-                >
-                  <Play size={13} />
-                  <span>Launch Agent</span>
-                </button>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  {agent.isCustomCreated && (
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      title="Delete Saved Agent"
+                      onClick={() => handleDeleteCustomAgent(agent)}
+                      style={{ padding: '6px', color: '#EF4444' }}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn-launch-agent"
+                    onClick={() => handleLaunchAgent(agent)}
+                  >
+                    <Play size={13} />
+                    <span>Launch Agent</span>
+                  </button>
+                </div>
               </div>
             </div>
           ))}
