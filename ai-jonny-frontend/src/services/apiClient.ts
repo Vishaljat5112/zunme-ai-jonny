@@ -1587,6 +1587,247 @@ class ApiClient {
   public async deleteWarehouseTemplate(id: string): Promise<{ success: boolean; id: string }> {
     return this.request(`/warehouse/templates/${encodeURIComponent(id)}`, { method: 'DELETE' });
   }
+
+  // --- Video Creation Studio Endpoints (MP-03) ---
+
+  public resolveVideoStreamUrl(streamUrl: string, download = false): string {
+    if (!streamUrl) return '';
+    const base = this.baseUrl;
+    const resolved = streamUrl.startsWith('/api/')
+      ? `${base}${streamUrl.slice(4)}`
+      : streamUrl.startsWith('/')
+      ? `${base}${streamUrl}`
+      : streamUrl;
+    if (!download) return resolved;
+    const sep = resolved.includes('?') ? '&' : '?';
+    return `${resolved}${sep}download=1`;
+  }
+
+  public async getVideoHealth(): Promise<import('../types').VideoHealthResponse> {
+    return this.request('/videos/health', { method: 'GET' });
+  }
+
+  public async getVideoAssets(): Promise<{ success: boolean; assets: import('../types').VideoAsset[]; count: number }> {
+    return this.request('/videos/assets', { method: 'GET' });
+  }
+
+  public async generateTextToVideo(payload: {
+    prompt: string;
+    negativePrompt?: string;
+    model: string;
+    durationSeconds: 3 | 5;
+    fps: 16 | 24;
+    aspectRatio: '16:9' | '9:16' | '1:1';
+    resolution: '480p' | '720p';
+    numInferenceSteps?: number;
+    guidanceScale?: number;
+    seed?: number | null;
+    projectId?: string | null;
+  }): Promise<{ success: boolean; job: import('../types').VideoJobStatus }> {
+    return this.request('/videos/generate/text', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  }
+
+  public async generateImageToVideo(formData: FormData): Promise<{
+    success: boolean;
+    sourceImage?: { storageKey: string; width: number | null; height: number | null; format: string };
+    job: import('../types').VideoJobStatus;
+  }> {
+    return this.request('/videos/generate/image', {
+      method: 'POST',
+      body: formData
+    });
+  }
+
+  public async uploadVideoFile(
+    file: File,
+    title?: string,
+    onProgress?: (pct: number) => void,
+    projectId?: string | null
+  ): Promise<{ success: boolean; asset: import('../types').VideoAsset; ffprobeAvailable: boolean }> {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', `${this.baseUrl}/videos/upload`, true);
+      const token = this.getToken();
+      if (token) {
+        xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+      }
+      xhr.withCredentials = true;
+
+      xhr.upload.onprogress = (evt) => {
+        if (evt.lengthComputable && onProgress) {
+          onProgress(Math.min(100, Math.round((evt.loaded / evt.total) * 100)));
+        }
+      };
+
+      xhr.onload = () => {
+        let data: { success?: boolean; error?: string; asset?: import('../types').VideoAsset; ffprobeAvailable?: boolean } = {};
+        try {
+          data = JSON.parse(xhr.responseText || '{}');
+        } catch {}
+        if (xhr.status >= 200 && xhr.status < 300 && data.success && data.asset) {
+          resolve({
+            success: true,
+            asset: data.asset,
+            ffprobeAvailable: Boolean(data.ffprobeAvailable)
+          });
+        } else {
+          reject(new ApiError(data.error || `Video upload failed (${xhr.status})`, xhr.status, data));
+        }
+      };
+
+      xhr.onerror = () => {
+        reject(new ApiError('Network error while uploading video.', 0));
+      };
+
+      const formData = new FormData();
+      formData.append('video', file);
+      if (title && title.trim()) {
+        formData.append('title', title.trim());
+      }
+      if (projectId && projectId.trim()) {
+        formData.append('projectId', projectId.trim());
+      }
+      xhr.send(formData);
+    });
+  }
+
+  public async getVideoJobStatus(jobId: string): Promise<{
+    success: boolean;
+    job: import('../types').VideoJobStatus;
+    asset: import('../types').VideoAsset | null;
+  }> {
+    return this.request(`/videos/jobs/${encodeURIComponent(jobId)}`, { method: 'GET' });
+  }
+
+  public async cancelVideoJob(jobId: string): Promise<{ success: boolean; job: Partial<import('../types').VideoJobStatus> }> {
+    return this.request(`/videos/jobs/${encodeURIComponent(jobId)}/cancel`, { method: 'POST' });
+  }
+
+  public async getVideoAsset(assetId: string): Promise<{ success: boolean; asset: import('../types').VideoAsset }> {
+    return this.request(`/videos/assets/${encodeURIComponent(assetId)}`, { method: 'GET' });
+  }
+
+  // --- Video Projects, Assets, Editing & Exports (MP-04) ---
+
+  public async createVideoProject(data: {
+    title: string;
+    description?: string;
+  }): Promise<{ success: boolean; project: import('../types').VideoProject }> {
+    return this.request('/videos/projects', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  }
+
+  public async getVideoProjects(): Promise<{ success: boolean; projects: import('../types').VideoProject[]; count: number }> {
+    return this.request('/videos/projects', { method: 'GET' });
+  }
+
+  public async getVideoProject(projectId: string): Promise<{
+    success: boolean;
+    project: import('../types').VideoProject;
+    assets: import('../types').VideoAsset[];
+    exports: import('../types').VideoExportJob[];
+  }> {
+    return this.request(`/videos/projects/${encodeURIComponent(projectId)}`, { method: 'GET' });
+  }
+
+  public async updateVideoProject(
+    projectId: string,
+    updates: {
+      title?: string;
+      description?: string;
+      activeAssetId?: string | null;
+      editConfig?: import('../types').VideoEditConfig;
+    }
+  ): Promise<{ success: boolean; project: import('../types').VideoProject }> {
+    return this.request(`/videos/projects/${encodeURIComponent(projectId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(updates)
+    });
+  }
+
+  public async deleteVideoProject(projectId: string): Promise<{ success: boolean; deletedId: string }> {
+    return this.request(`/videos/projects/${encodeURIComponent(projectId)}`, { method: 'DELETE' });
+  }
+
+  public async attachAssetToVideoProject(
+    projectId: string,
+    assetId: string
+  ): Promise<{ success: boolean; asset: import('../types').VideoAsset }> {
+    return this.request(`/videos/projects/${encodeURIComponent(projectId)}/assets`, {
+      method: 'POST',
+      body: JSON.stringify({ assetId })
+    });
+  }
+
+  public async deleteProjectAsset(
+    projectId: string,
+    assetId: string
+  ): Promise<{ success: boolean; deletedId: string }> {
+    return this.request(`/videos/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(assetId)}`, {
+      method: 'DELETE'
+    });
+  }
+
+  public async createVideoExport(
+    projectId: string,
+    payload: {
+      sourceAssetId: string;
+      trimStartSec: number;
+      trimEndSec: number | null;
+      resolution: '480p' | '720p' | '1080p';
+      aspectRatio: '16:9' | '9:16' | '1:1';
+      fps: 16 | 24 | 30;
+      outputFormat?: 'mp4';
+    }
+  ): Promise<{ success: boolean; exportJob: import('../types').VideoExportJob }> {
+    return this.request(`/videos/projects/${encodeURIComponent(projectId)}/exports`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  }
+
+  public async getProjectExports(
+    projectId: string
+  ): Promise<{ success: boolean; exports: import('../types').VideoExportJob[]; count: number }> {
+    return this.request(`/videos/projects/${encodeURIComponent(projectId)}/exports`, { method: 'GET' });
+  }
+
+  public async getVideoExportStatus(
+    exportId: string
+  ): Promise<{ success: boolean; exportJob: import('../types').VideoExportJob }> {
+    return this.request(`/videos/exports/${encodeURIComponent(exportId)}`, { method: 'GET' });
+  }
+
+  public async cancelVideoExport(
+    exportId: string
+  ): Promise<{ success: boolean; exportJob: import('../types').VideoExportJob }> {
+    return this.request(`/videos/exports/${encodeURIComponent(exportId)}/cancel`, { method: 'POST' });
+  }
+
+  public async downloadVideoExportBlob(exportId: string): Promise<Blob> {
+    const token = this.getToken();
+    const headers: Record<string, string> = {};
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+    const response = await fetch(`${this.baseUrl}/videos/exports/${encodeURIComponent(exportId)}/download`, {
+      method: 'GET',
+      headers,
+      credentials: 'include'
+    });
+    if (!response.ok) {
+      let errMsg = `Export download failed (${response.status})`;
+      try {
+        const data = await response.json();
+        if (data?.error) errMsg = data.error;
+      } catch {}
+      throw new ApiError(errMsg, response.status);
+    }
+    return response.blob();
+  }
 }
 
 export const apiClient = new ApiClient();

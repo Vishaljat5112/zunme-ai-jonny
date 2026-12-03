@@ -1,5 +1,16 @@
 # Zunme AI — Changelog
 
+## 2026-12-03 — MP-01–MP-05: Video Creation Module (Developer 2)
+
+### Implemented & Verified
+- **Self-Hosted Video AI Engine (`ai-video-engine/`):** FastAPI gateway with `X-Internal-Key` fail-closed internal auth, Wan T2V/I2V & optional HunyuanVideo runners, Redis queue worker skeleton, FFmpeg processing pipeline (`process_export` trim/scale/pad/FPS/codec), and Local/MinIO storage backends (`/health`, `/health/gpu`, `/health/models`, `/v1/jobs/*`, `/v1/storage/*`, `/v1/process/export`).
+- **Node.js Backend (`ai-jonny-backend/`):** Mounted `/api/videos/*` routes (`videoRoutes.js`, `videoController.js`, `videoUploadMiddleware.js`, `videoService.js`, `videoGatewayClient.js`, `videoStorageService.js`, `videoProjectService.js`, `videoExportQueue.js`); verified T2V/I2V validation & forwarding, magic-byte video upload & `206` Range streaming, optional `projectId` ownership & `video_jobs`/`video_assets` syncing, Project CRUD, Editor validation, FFmpeg/Redis BullMQ export queueing (`503` when unavailable), export download (`401`/`404`/`409`/`200`), and sanitized gateway errors.
+- **Database (`pending/010_video_studio_schema.sql`):** Prepared `video_projects`, `video_assets`, `video_jobs`, `video_exports`, and collation-safe idempotent backfill from `library_items` (`VIDEO`); verified on isolated temporary MySQL database while keeping live `ai-jonny` (`51` tables, `001`–`009`) untouched.
+- **Frontend (`ai-jonny-frontend/`):** Integrated 4-tab `VideoGenerationStudio.tsx` (T2V, I2V, Upload, Projects), `VideoProjectManager.tsx`, `VideoProjectEditor.tsx`, `VideoPreview.tsx` (with `Exported MP4` badge), `VideoGenerationStatus.tsx`, optional project association across T2V/I2V/Upload forms, and mobile/tablet responsive rules (`VideoStudio.css`).
+- **Verification:** `8/8` Python pytest passed; `tsc --noEmit` & `vite build` passed (`0` errors, `1723` modules); `6/6` `videoStudio.test.js` passed; `7/7` `videoProjectExport.test.js` passed against isolated temp MySQL DB (`001`–`010`). **Pending Infrastructure:** GPU CUDA/PyTorch/Diffusers/Wan weights, FFmpeg/FFprobe, Redis, MinIO, live DB backup+approval for `010`, and interactive Chrome DevTools browser run.
+
+---
+
 ## 2026-12-03 — Batch 7: Final Project Integration, Security & Connectivity Closure
 
 ### Completed & Verified

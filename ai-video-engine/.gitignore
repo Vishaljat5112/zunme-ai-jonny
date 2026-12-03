@@ -1,0 +1,18 @@
+# Virtual environments & Python caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Local environment & runtime artifacts
+.env
+.env.*
+!.env.example
+/storage/
+/models/
+*.mp4
+*.mov
+*.mkv
+*.log

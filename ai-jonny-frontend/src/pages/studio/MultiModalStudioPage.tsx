@@ -3,32 +3,38 @@ import {
   Sparkles,
   Image as ImageIcon,
   Video,
-  Film
+  Film,
+  Clapperboard
 } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
 import { ImageStudio } from '../../components/studio/ImageStudio';
 import { VideoScriptStudio } from '../../components/studio/VideoScriptStudio';
+import { VideoGenerationStudio } from '../../components/studio/VideoGenerationStudio';
 import { AnimationCharacterStudio } from '../../components/studio/AnimationCharacterStudio';
 import '../../styles/dashboard.css';
 import '../../components/studio/StudioStyles.css';
 
+type StudioEngine = 'image' | 'video-studio' | 'video' | 'animation';
+
 interface MultiModalStudioPageProps {
-  defaultEngine?: 'image' | 'video' | 'animation';
+  defaultEngine?: StudioEngine;
 }
+
+const VALID_ENGINES: StudioEngine[] = ['image', 'video-studio', 'video', 'animation'];
 
 export const MultiModalStudioPage: React.FC<MultiModalStudioPageProps> = ({ defaultEngine = 'image' }) => {
   const [searchParams] = useSearchParams();
-  const urlTab = searchParams.get('tab') as 'image' | 'video' | 'animation' | null;
+  const urlTab = searchParams.get('tab') as StudioEngine | null;
 
-  const [activeEngine, setActiveEngine] = useState<'image' | 'video' | 'animation'>(
-    urlTab && ['image', 'video', 'animation'].includes(urlTab)
+  const [activeEngine, setActiveEngine] = useState<StudioEngine>(
+    urlTab && VALID_ENGINES.includes(urlTab)
       ? urlTab
       : defaultEngine
   );
 
   useEffect(() => {
-    const tabParam = searchParams.get('tab') as 'image' | 'video' | 'animation' | null;
-    if (tabParam && ['image', 'video', 'animation'].includes(tabParam)) {
+    const tabParam = searchParams.get('tab') as StudioEngine | null;
+    if (tabParam && VALID_ENGINES.includes(tabParam)) {
       setActiveEngine(tabParam);
     }
   }, [searchParams]);
@@ -59,6 +65,14 @@ export const MultiModalStudioPage: React.FC<MultiModalStudioPageProps> = ({ defa
         </button>
 
         <button
+          className={`studio-nav-pill ${activeEngine === 'video-studio' ? 'active' : ''}`}
+          onClick={() => setActiveEngine('video-studio')}
+        >
+          <Clapperboard size={15} />
+          <span>AI Video Studio</span>
+        </button>
+
+        <button
           className={`studio-nav-pill ${activeEngine === 'video' ? 'active' : ''}`}
           onClick={() => setActiveEngine('video')}
         >
@@ -77,6 +91,7 @@ export const MultiModalStudioPage: React.FC<MultiModalStudioPageProps> = ({ defa
 
       {/* Engine View */}
       {activeEngine === 'image' && <ImageStudio />}
+      {activeEngine === 'video-studio' && <VideoGenerationStudio />}
       {activeEngine === 'video' && <VideoScriptStudio />}
       {activeEngine === 'animation' && <AnimationCharacterStudio />}
     </div>

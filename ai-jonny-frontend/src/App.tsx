@@ -81,7 +81,7 @@ import { SuperAdminAuditLogsPage } from './pages/super-admin/SuperAdminAuditLogs
 export const App: React.FC = () => {
   return (
     <AppProvider>
-      <BrowserRouter>
+      <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
         <Routes>
           {/* Public Landing Page (PROTECTED) */}
           <Route path="/" element={<LandingPage />} />
