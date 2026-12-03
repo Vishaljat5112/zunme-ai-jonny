@@ -501,7 +501,7 @@ export const AppShell: React.FC = () => {
             <nav className="sidebar-nav-list" aria-label="Business Navigation">
               <NavLink
                 to="/business/overview"
-                className={() => `sidebar-nav-item ${location.pathname === '/business' || location.pathname === '/business/dashboard' || location.pathname === '/business/overview' || (location.pathname.startsWith('/business') && (!location.search || location.search.includes('Overview'))) ? 'active' : ''}`}
+                className={() => `sidebar-nav-item ${location.pathname === '/business/dashboard' || location.pathname === '/business/overview' || ((location.pathname === '/business' || location.pathname === '/business/') && (!location.search || location.search.includes('Overview'))) ? 'active' : ''}`}
                 onClick={() => setMobileMenuOpen(false)}
               >
                 <LayoutDashboard size={17} />
