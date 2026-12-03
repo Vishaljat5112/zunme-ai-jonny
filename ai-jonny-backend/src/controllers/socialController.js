@@ -45,8 +45,12 @@ export class SocialController {
   static async disconnectAccount(req, res) {
     try {
       const pool = getPool();
+      const userId = req.user?.id;
       const { id } = req.params;
-      await pool.query('DELETE FROM social_accounts WHERE id = ?', [id]);
+      const [result] = await pool.query('DELETE FROM social_accounts WHERE id = ? AND user_id = ?', [id, userId]);
+      if (result.affectedRows === 0) {
+        return res.status(404).json({ success: false, error: 'Social account not found or unauthorized.' });
+      }
       return res.status(200).json({ success: true, id });
     } catch (err) {
       return res.status(500).json({ success: false, error: err.message });
@@ -99,18 +103,23 @@ export class SocialController {
   static async updatePost(req, res) {
     try {
       const pool = getPool();
+      const userId = req.user?.id;
       const { id } = req.params;
       const { title, content, status, scheduledDate } = req.body;
 
-      await pool.query(
+      const [result] = await pool.query(
         `UPDATE social_posts
          SET title = COALESCE(?, title),
              content = COALESCE(?, content),
              status = COALESCE(?, status),
              scheduled_date = COALESCE(?, scheduled_date)
-         WHERE id = ?`,
-        [title, content, status, scheduledDate, id]
+         WHERE id = ? AND user_id = ?`,
+        [title || null, content || null, status || null, scheduledDate || null, id, userId]
       );
+
+      if (result.affectedRows === 0) {
+        return res.status(404).json({ success: false, error: 'Post not found or unauthorized.' });
+      }
 
       return res.status(200).json({ success: true, id });
     } catch (err) {
@@ -121,8 +130,12 @@ export class SocialController {
   static async deletePost(req, res) {
     try {
       const pool = getPool();
+      const userId = req.user?.id;
       const { id } = req.params;
-      await pool.query('DELETE FROM social_posts WHERE id = ?', [id]);
+      const [result] = await pool.query('DELETE FROM social_posts WHERE id = ? AND user_id = ?', [id, userId]);
+      if (result.affectedRows === 0) {
+        return res.status(404).json({ success: false, error: 'Post not found or unauthorized.' });
+      }
       return res.status(200).json({ success: true, id });
     } catch (err) {
       return res.status(500).json({ success: false, error: err.message });

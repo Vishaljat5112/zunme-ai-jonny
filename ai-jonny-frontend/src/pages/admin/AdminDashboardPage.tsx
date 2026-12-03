@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { NavLink } from 'react-router-dom';
 import {
   Users,
@@ -13,21 +13,33 @@ import {
   FileCheck2,
   AlertCircle
 } from 'lucide-react';
-import { useApp } from '../../context/AppContext';
+import { apiClient } from '../../services/apiClient';
 import '../../styles/dashboard.css';
 
 export const AdminDashboardPage: React.FC = () => {
-  const {
-    adminUsers,
-    libraryItems,
-    creatorSubmissions,
-    warehouseAssets,
-    integrations
-  } = useApp();
+  const [metrics, setMetrics] = useState<Record<string, unknown>>({});
+  const [adminUsers, setAdminUsers] = useState<Array<{ status?: string; role?: string }>>([]);
+  const [creatorSubmissions, setCreatorSubmissions] = useState<Array<{ status?: string }>>([]);
+  const [libraryItems, setLibraryItems] = useState<Array<Record<string, unknown>>>([]);
+  const [warehouseAssets, setWarehouseAssets] = useState<Array<Record<string, unknown>>>([]);
+  const [integrations, setIntegrations] = useState<Array<{ integration_status?: string; status?: string }>>([]);
 
-  const activeUsersCount = adminUsers.filter((u) => u.status === 'ACTIVE').length;
+  useEffect(() => {
+    Promise.allSettled([
+      apiClient.getAdminMetrics().then((r) => setMetrics(r.metrics || {})),
+      apiClient.getAdminUsers().then((r) => setAdminUsers((r.users || []) as typeof adminUsers)),
+      apiClient.getAdminCreatorSubmissions().then((r) => setCreatorSubmissions((r.submissions || []) as typeof creatorSubmissions)),
+      apiClient.getLibraryItems().then((items) => setLibraryItems(items as unknown as typeof libraryItems)),
+      apiClient.getWarehouseTemplates().then((r) => setWarehouseAssets(r.templates || [])),
+      apiClient.getIntegrationsList().then((r) => setIntegrations((r.integrations || []) as typeof integrations))
+    ]);
+  }, []);
+
+  const activeUsersCount = Number(metrics.activeUsers ?? adminUsers.filter((u) => u.status === 'ACTIVE').length);
   const pendingReviewsCount = creatorSubmissions.filter((s) => s.status === 'IN_REVIEW').length;
-  const connectedIntegrationsCount = integrations.filter((i) => i.status === 'CONNECTED').length;
+  const connectedIntegrationsCount = Number(
+    metrics.activeIntegrations ?? integrations.filter((i) => i.integration_status === 'ACTIVE' || i.status === 'CONNECTED').length
+  );
 
   return (
     <div className="dashboard-page-container">

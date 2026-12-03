@@ -33,6 +33,7 @@ import {
   Share2
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { apiClient } from '../../services/apiClient';
 import { AssetPaywallModal } from '../../components/modals/AssetPaywallModal';
 import { AudioPreviewWidget } from '../../components/studio/AudioPreviewWidget';
 import '../../styles/dashboard.css';
@@ -219,10 +220,47 @@ const INITIAL_WAREHOUSE_ASSETS: WarehouseManagedAsset[] = [
 ];
 
 export const AIWarehousePage: React.FC = () => {
-  const { showToast } = useApp();
+  const { user, saveToLibrary, showToast } = useApp();
 
-  // Managed Assets State
-  const [assets, setAssets] = useState<WarehouseManagedAsset[]>(INITIAL_WAREHOUSE_ASSETS);
+  // Managed Assets State (hydrated from MySQL warehouse_templates)
+  const [assets, setAssets] = useState<WarehouseManagedAsset[]>([]);
+  const [isLoadingWarehouse, setIsLoadingWarehouse] = useState<boolean>(true);
+  const [warehouseError, setWarehouseError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    setIsLoadingWarehouse(true);
+    setWarehouseError(null);
+    apiClient.getWarehouseTemplates()
+      .then((res) => {
+        if (!active) return;
+        const mapped: WarehouseManagedAsset[] = (res.templates || []).map((t) => ({
+          id: String(t.id),
+          title: String(t.title || ''),
+          description: String(t.description || ''),
+          type: (String(t.format || 'Template') as WarehouseManagedAsset['type']),
+          category: String(t.category || 'Templates'),
+          collection: String(t.category || 'All Assets'),
+          sizeKb: 32,
+          tags: Array.isArray(t.tags) ? (t.tags as string[]) : [],
+          licensing: (String(t.licensing || 'Commercial Pro') as WarehouseManagedAsset['licensing']),
+          downloads: Number(t.downloads || 0),
+          creatorName: String(t.creatorName || 'Creator'),
+          isVerifiedCreator: Boolean(t.isVerifiedCreator),
+          createdAt: String(t.createdAt || new Date().toISOString()).split('T')[0],
+          content: String(t.description || t.title || '')
+        }));
+        setAssets(mapped);
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        setWarehouseError(err instanceof Error ? err.message : 'Failed to load warehouse templates.');
+      })
+      .finally(() => {
+        if (active) setIsLoadingWarehouse(false);
+      });
+    return () => { active = false; };
+  }, [user?.id]);
 
   const [collections, setCollections] = useState<string[]>([
     'All Assets',

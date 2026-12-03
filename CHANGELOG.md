@@ -1,5 +1,54 @@
 # Zunme AI — Changelog
 
+## 2026-12-03 — Batch 7: Final Project Integration, Security & Connectivity Closure
+
+### Completed & Verified
+- **Remaining Mock Data Cleanup (`ZunmeAdsPage.tsx`, `SocialSchedulerPage.tsx`, `MerchantZonePage.tsx`):** Removed hardcoded `camp-1..camp-5` fallback campaigns in Ads, `post-1..post-5` and `acc-*` fallback arrays + `setTimeout` caption mock in Social Scheduler (wired `handleAiRepurpose` to `aiService.generateCompletion`), and `INITIAL_MERCHANT_PRODUCTS` + `setTimeout` Shopify/CSV feed simulations in Merchant Zone (hydrated from `/api/store/products`, honest unconfigured notices).
+- **Financial & Payout Hardening (`storeController.js`, `creatorController.js`):** Hardened `StoreController.confirmPayment` to require and live-verify a Stripe `PaymentIntent` (`pi_*`, `status === 'succeeded'`, full `amount_received`, `currency === 'usd'`) even when `STRIPE_SECRET_KEY` is configured; hardened `CreatorController.requestPayout` to require `req.user.id` and enforce `pending_balance - pending/approved payouts` before creating payout requests, and removed `'4260.00'`/`'850.00'` fallbacks in `getEarnings`.
+- **Verification:** `tsc && vite build` passed (`0` errors); `5/5` Batch 7 consolidated API/DB/Security suites passed (Registration/6 Personas, 2-Guest `404` isolation, Multi-Brand + `404` isolation, Store pricing/quantity/payment gate + Creator payout gate + RBAC + Support E2E, CRM/Charts/Platform regression) plus live infra probe (`db.connected: true`, `ollamaAvailable: false`, `comfyuiAvailable: false`, `queueMode: in-memory`, `stripeConfigured: false`); headless Chrome smoke passed `9/9` routes (`5/5` Super Admin + `/user/usage` + `/user/support` + `/user/charts` + `/business/crm`) with `0` console/HTTP errors.
+- **Security Note:** Previously removed `shpat_` token remains in Git history (`4aade33`) — credential rotation is recommended if it was ever live. `guest_*` TTL cleanup and migration `009` production role-backfill review remain documented for production hardening.
+
+---
+
+## 2026-12-03 — Batch 6: Administration & Governance Connectivity
+
+### Completed & Verified
+- **Backend Metrics, Collation & Ownership Hardening (`adminController.js`, `supportController.js`):** Replaced fabricated `estimatedMRR` fallback (`Math.max(..., 1420)`) with real active `user_subscriptions` + `pricing_plans` `SUM(p.price)`; replaced `Math.random()` in `getUsers` with real `library_items` counts using a collation-safe separate query (fixing `500` `Illegal mix of collations`); removed hardcoded `baselineLogs` from `getAuditLogs`; added ticket ownership enforcement (`404` cross-user) in `supportController.getTicket` and `addMessage`.
+- **API Client (`apiClient.ts`):** Added 22 Batch 6 Admin, Super Admin, Support, Usage, and Subscription methods.
+- **Admin Dashboard (`9` pages):** Connected `AdminDashboardPage`, `AdminUserManagementPage`, `AdminSupportModerationPage` (removed `DEFAULT_TICKETS`), `AdminReportsPage` (removed `TELEMETRY_FEATURES`), `AdminCreatorManagementPage`, `AdminAIWarehousePage`, and `AdminSEOMarketingPage` to `/api/admin/*`, `/api/warehouse/*`, and `/api/seo/*`, alongside existing `AdminAIToolsPage` and `AdminIntegrationsPage`.
+- **Super Admin Hub (`5` pages):** Connected `SuperAdminDashboardPage` (removed `+ 1420` / `+ 1380` offsets and `setTimeout` diagnostics), `SuperAdminUsersPage`, `SuperAdminPlansPage`, `SuperAdminAuditLogsPage`, and `SuperAdminSettingsPage` (`platform_settings` + `settings_audit_logs`).
+- **User Usage & Support (`UserUsagePlanPage.tsx`, `UserHelpSupportPage.tsx`):** Connected `/api/usage/me`, `/api/subscriptions/me`, and `/api/support/tickets`; replaced hardcoded `14 / Unlimited` and fake billing redirect toast with real usage and honest unconfigured Stripe notice.
+- **Verification:** `tsc && vite build` passed (`0` errors); `7/7` Batch 6 API/RBAC/DB/Regression suites passed (`USER` `403`, `ADMIN` escalation `403`, `SUPER_ADMIN` settings persistence + audit log, Support E2E + `404` isolation, CRM/Charts/Ads/Store/SEO); headless Chrome verified `9/9` Admin routes with `0` console/HTTP errors. *(Super Admin & User Usage/Support browser UI smoke deferred to Batch 7.)*
+
+---
+
+## 2026-12-03 — Batch 5: Platform Connectivity
+
+### Completed & Verified
+- **Ads & Social Ownership Hardening (`adsController.js`, `socialController.js`):** Added `AND user_id = ?` (`404` on unauthorized access) to `getCampaign`, `updateCampaign`, `deleteCampaign`, `disconnectAccount`, `updatePost`, and `deletePost`.
+- **Store Server-Side Pricing & Payment Gate (`storeController.js`, `ZunmeStorePage.tsx`):** Replaced client-supplied `totalAmount` with authoritative MySQL `store_products` price lookups; gated `confirmPayment` behind `STRIPE_SECRET_KEY` (`503` when unconfigured); connected Store catalog & order placement.
+- **Zunme Ads (`ZunmeAdsPage.tsx`):** Connected campaign list, create, status toggle, and delete to `/api/ads/campaigns`.
+- **Social Scheduler (`SocialSchedulerPage.tsx`):** Connected posts & accounts to `/api/social/*`; replaced fake live broadcast & metrics with honest unconfigured OAuth notice.
+- **Merchant Zone (`MerchantZonePage.tsx`):** Connected `/api/merchant/profile` and `/api/merchant/transactions`; removed hardcoded Shopify token (`shpat_*`).
+- **zBox Mail (`ZBoxPage.tsx`):** Connected `/api/mail/accounts`, `/api/mail/inbox`, and `/api/mail/send` (`503` SMTP unconfigured saves to Drafts honestly).
+- **External Integrations (`/api/integration/*`):** Verified auth gating (`401`/`400`) and `/api/integration/list`.
+- **Verification:** `tsc && vite build` passed (`0` errors); `11/11` Batch 5 API/DB checks passed; `7/7` headless browser checks passed.
+
+---
+
+## 2026-12-03 — Batch 4: Business Workspace Connectivity
+
+### Completed & Verified
+- **Branding (`BusinessWorkspacePage.tsx`):** Implemented multi-brand CRUD and switching persisted in MySQL `library_items` (`contentType: 'BRAND'`), including brand name, tagline, voice, audience, values, mission, colors, typography fonts, logo URL, and AI mission draft (`/api/ai/generate`).
+- **Business Dashboard & Calendar (`BusinessWorkspacePage.tsx`):** Replaced mock `Overview` counts with live CRM projects/metrics (`getCrmMetrics`) and persisted calendar counts; replaced in-memory `calendarEvents` with MySQL `library_items` (`contentType: 'CALENDAR_EVENT'`) CRUD.
+- **Marketing Content (`BusinessWorkspacePage.tsx`):** Replaced `setTimeout(900)` fake ad deployment with `aiService.generateCompletion` + `saveToLibrary` (`contentType: 'MARKETING'`).
+- **AI Warehouse (`AIWarehousePage.tsx`, `apiClient.ts`):** Connected to `GET/POST /api/warehouse/templates`, `POST .../deploy`, and `GET /api/warehouse/deployments` (`warehouse_templates`, `user_template_deployments`).
+- **Creator Studio (`CreatorStudioPage.tsx`, `apiClient.ts`):** Connected to `/api/creator/profile`, `/api/creator/submissions`, `/api/creator/earnings`, `/api/creator/payouts`, and `saveToLibrary`.
+- **SEO Workspace (`SEOWorkspacePage.tsx`, `seoController.js`, `apiClient.ts`):** Enforced per-user ownership on `seo_keywords` via `seo_projects.user_id`; connected `/api/seo/keywords`, `/api/seo/projects`, SSRF-hardened `POST /api/seo/crawl`, and `/api/ai/generate`.
+- **Verification:** `tsc && vite build` passed (`0` errors); `11/11` Batch 4 API/DB checks passed; `9/9` headless browser checks passed.
+
+---
+
 ## 2026-12-03 — Combined Batch 1–3 Integration Audit & Security Fixes
 
 ### Security & Defect Fixes Applied

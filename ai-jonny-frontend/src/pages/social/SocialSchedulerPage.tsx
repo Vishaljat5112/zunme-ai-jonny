@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { aiService } from '../../services/aiService';
 import { useSearchParams, useParams, useNavigate } from 'react-router-dom';
 import {
   Calendar as CalendarIcon,
@@ -33,6 +34,7 @@ import {
   Settings as SettingsIcon
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { apiClient } from '../../services/apiClient';
 import { PlatformConnectionModal } from '../../components/modals/PlatformConnectionModal';
 import '../../styles/dashboard.css';
 import './SocialSchedulerPage.css';
@@ -226,141 +228,9 @@ export const SocialSchedulerPage: React.FC = () => {
     setConnectionModal(null);
   };
 
-  // Initial Scheduled Posts
-  const [posts, setPosts] = useState<ScheduledPost[]>([
-    {
-      id: 'post-1',
-      title: 'Zunme AI Workspace Launch Breakdown',
-      content: '🚀 Excited to unveil Zunme AI: the unified workspace uniting verified web research, conversational reasoning, and rapid copy creation in one sleek environment. Experience the new benchmark for creator velocity.',
-      platforms: ['twitter', 'linkedin'],
-      scheduledDate: '2026-10-16',
-      scheduledTime: '09:00',
-      status: 'SCHEDULED',
-      hasMedia: true,
-      mediaType: 'image',
-      optimalScore: 98
-    },
-    {
-      id: 'post-2',
-      title: '5 AI Prompt Frameworks for B2B Growth',
-      content: 'Most creators use AI prompts backwards. Here are the 5 core structural frameworks our top power users rely on to generate 10x higher quality executive output: 🧵👇',
-      platforms: ['twitter'],
-      scheduledDate: '2026-10-17',
-      scheduledTime: '14:30',
-      status: 'SCHEDULED',
-      hasMedia: false,
-      optimalScore: 94
-    },
-    {
-      id: 'post-3',
-      title: 'Instagram Visual Guide: Brand Positioning',
-      content: 'Modern brand architecture is about clarity, contrast, and consistency. Swipe through our 7-step playbook for positioning your product in crowded markets. #ProductDesign #AI #Creators',
-      platforms: ['instagram'],
-      scheduledDate: '2026-10-19',
-      scheduledTime: '18:15',
-      status: 'SCHEDULED',
-      hasMedia: true,
-      mediaType: 'image',
-      optimalScore: 91
-    },
-    {
-      id: 'post-4',
-      title: 'Executive Walkthrough: Live Citation Engine',
-      content: 'Full video walkthrough of our real-time Tavily search grounding engine. Never hallucinate facts again when drafting research memos.',
-      platforms: ['youtube', 'linkedin'],
-      scheduledDate: '2026-10-21',
-      scheduledTime: '11:00',
-      status: 'SCHEDULED',
-      hasMedia: true,
-      mediaType: 'video',
-      optimalScore: 96
-    },
-    {
-      id: 'post-5',
-      title: 'Creator Economy 2026 Trends Report',
-      content: 'We surveyed 1,200 digital entrepreneurs. Here are the 3 major shifts in AI content workflows happening right now.',
-      platforms: ['linkedin', 'twitter'],
-      scheduledDate: '2026-10-14',
-      scheduledTime: '10:00',
-      status: 'PUBLISHED',
-      hasMedia: true,
-      mediaType: 'image',
-      engagementStats: {
-        impressions: 24500,
-        likes: 1340,
-        shares: 312
-      }
-    }
-  ]);
-
-  // Connected Accounts
-  const [accounts, setAccounts] = useState<ConnectedAccount[]>([
-    {
-      id: 'acc-twitter',
-      platform: 'twitter',
-      name: 'X (Twitter)',
-      platformName: 'X / Twitter',
-      handle: '@zunme_ai',
-      avatarBg: '#0F1419',
-      accentColor: '#1DA1F2',
-      status: 'CONNECTED',
-      followers: '18.4K',
-      monthlyReach: '142.5K',
-      lastSynced: '10 mins ago'
-    },
-    {
-      id: 'acc-linkedin',
-      platform: 'linkedin',
-      name: 'LinkedIn Company',
-      platformName: 'LinkedIn',
-      handle: 'Zunme AI Technologies',
-      avatarBg: '#0A66C2',
-      accentColor: '#0A66C2',
-      status: 'CONNECTED',
-      followers: '12.8K',
-      monthlyReach: '89.2K',
-      lastSynced: '1 hour ago'
-    },
-    {
-      id: 'acc-instagram',
-      platform: 'instagram',
-      name: 'Instagram Creator',
-      platformName: 'Instagram',
-      handle: '@zunme.workspace',
-      avatarBg: 'linear-gradient(135deg, #F58529, #D62976, #962FBF, #4F5BD5)',
-      accentColor: '#E1306C',
-      status: 'CONNECTED',
-      followers: '34.1K',
-      monthlyReach: '210.8K',
-      lastSynced: '25 mins ago'
-    },
-    {
-      id: 'acc-youtube',
-      platform: 'youtube',
-      name: 'YouTube Channel',
-      platformName: 'YouTube',
-      handle: 'Zunme AI Official',
-      avatarBg: '#FF0000',
-      accentColor: '#FF0000',
-      status: 'CONNECTED',
-      followers: '6.9K',
-      monthlyReach: '48.0K',
-      lastSynced: '3 hours ago'
-    },
-    {
-      id: 'acc-tiktok',
-      platform: 'tiktok',
-      name: 'TikTok Business',
-      platformName: 'TikTok',
-      handle: '@zunme_official',
-      avatarBg: '#000000',
-      accentColor: '#FE2C55',
-      status: 'DISCONNECTED',
-      followers: '--',
-      monthlyReach: '--',
-      lastSynced: 'Not connected'
-    }
-  ]);
+  // Scheduled Posts & Connected Accounts hydrated from /api/social/*
+  const [posts, setPosts] = useState<ScheduledPost[]>([]);
+  const [accounts, setAccounts] = useState<ConnectedAccount[]>([]);
 
   // Synchronize events and search params for Schedule Post and tab navigation
   useEffect(() => {
@@ -473,17 +343,27 @@ export const SocialSchedulerPage: React.FC = () => {
   };
 
   // AI Repurposing Optimization
-  const handleAiRepurpose = () => {
+  const handleAiRepurpose = async () => {
     if (!composeContent.trim()) {
       showToast('Please enter some content before running AI optimization', 'info');
       return;
     }
     setIsAiOptimizing(true);
-    setTimeout(() => {
+    try {
+      const prompt = `Rewrite and optimize this social post with an engaging hook and clear call-to-action for ${selectedPlatforms.join(', ') || 'social media'}:\n\n${composeContent.trim()}`;
+      const res = await aiService.generateCompletion(prompt);
+      const text = res?.content || '';
+      if (text.trim()) {
+        setComposeContent(text.trim());
+        showToast('AI synthesized platform hooks and tailored caption styling.', 'success');
+      } else {
+        showToast('AI returned an empty optimization response.', 'warning');
+      }
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'AI provider unavailable for caption optimization.', 'error');
+    } finally {
       setIsAiOptimizing(false);
-      setComposeContent((prev) => `${prev.trim()}\n\n💡 Pro tip: Verified research briefs accelerate creative throughput by 4.2x. What is your go-to AI workflow?`);
-      showToast('AI synthesized platform hooks and tailored caption styling', 'success');
-    }, 900);
+    }
   };
 
   // Submit Schedule or Update existing post
@@ -593,26 +473,60 @@ export const SocialSchedulerPage: React.FC = () => {
     setNewChannelFollowers('');
   };
 
-  // Publish Now Immediate Override
-  const handlePublishNow = (id: string) => {
-    setPosts(
-      posts.map((p) =>
-        p.id === id
-          ? {
-              ...p,
-              status: 'PUBLISHED',
-              engagementStats: { impressions: 140, likes: 18, shares: 4 }
-            }
-          : p
-      )
-    );
-    showToast('Post successfully broadcast to live social API endpoints!', 'success');
+  useEffect(() => {
+    apiClient.getSocialPosts().then((res) => {
+      if (Array.isArray(res.posts) && res.posts.length > 0) {
+        const dbPosts: ScheduledPost[] = res.posts.map((p) => ({
+          id: String(p.id),
+          title: String(p.title || ''),
+          content: String(p.content || ''),
+          platforms: [String(p.platform || 'linkedin').toLowerCase() as SocialPlatform],
+          scheduledDate: String(p.scheduled_date || new Date().toISOString().split('T')[0]).split('T')[0],
+          scheduledTime: '09:00',
+          status: (String(p.status || 'SCHEDULED').toUpperCase() as ScheduledPost['status']),
+          hasMedia: false
+        }));
+        setPosts(dbPosts);
+      }
+    }).catch(() => {});
+    apiClient.getSocialAccounts().then((res) => {
+      if (Array.isArray(res.accounts) && res.accounts.length > 0) {
+        const dbAccs: ConnectedAccount[] = res.accounts.map((a) => {
+          const plat = String(a.platform || 'linkedin').toLowerCase() as SocialPlatform;
+          return {
+            id: String(a.id),
+            platform: plat,
+            name: String(a.account_handle || a.platform || 'Account'),
+            handle: String(a.account_handle || '@account'),
+            platformName: String(a.platform || 'LinkedIn'),
+            avatarBg: '#6E56CF',
+            accentColor: '#6E56CF',
+            status: (String(a.status || 'CONNECTED') as ConnectedAccount['status']),
+            followers: 'Connected',
+            monthlyReach: 'OAuth Unconfigured',
+            lastSynced: 'Synced'
+          };
+        });
+        setAccounts(dbAccs);
+      }
+    }).catch(() => {});
+  }, []);
+
+  // Publish Now: external OAuth publishing is not configured locally
+  const handlePublishNow = async (id: string) => {
+    try {
+      await apiClient.updateSocialPost(id, { status: 'SCHEDULED' });
+    } catch {}
+    showToast('External social OAuth publishing is not configured locally. Post remains saved as Scheduled in MySQL.', 'warning');
   };
 
   // Delete Post
-  const handleDeletePost = (id: string) => {
+  const handleDeletePost = async (id: string) => {
+    try {
+      await apiClient.deleteSocialPost(id);
+    } catch {}
     setPosts(posts.filter((p) => p.id !== id));
-    showToast('Scheduled post removed from queue', 'info');
+    showToast('Scheduled post removed', 'info');
   };
 
   // Toggle Account Connection

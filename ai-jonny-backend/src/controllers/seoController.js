@@ -8,7 +8,17 @@ export class SeoController {
   static async listKeywords(req, res) {
     try {
       const pool = getPool();
-      const [rows] = await pool.query('SELECT * FROM seo_keywords ORDER BY created_at DESC');
+      const userId = req.user?.id;
+      if (!userId) {
+        return res.status(401).json({ success: false, error: 'Authentication required.' });
+      }
+      const [rows] = await pool.query(
+        `SELECT k.* FROM seo_keywords k
+         JOIN seo_projects p ON k.project_id = p.id
+         WHERE p.user_id = ?
+         ORDER BY k.created_at DESC`,
+        [userId]
+      );
 
       const keywords = rows.map((r) => ({
         id: r.id,
@@ -36,10 +46,39 @@ export class SeoController {
   static async createKeyword(req, res) {
     try {
       const pool = getPool();
+      const userId = req.user?.id;
+      if (!userId) {
+        return res.status(401).json({ success: false, error: 'Authentication required.' });
+      }
       const { keyword, searchVolume, difficulty, difficultyScore, cpc, intent, status, projectId } = req.body;
 
-      if (!keyword) {
+      if (!keyword || !String(keyword).trim()) {
         return res.status(400).json({ success: false, error: 'Keyword is required.' });
+      }
+
+      let resolvedProjectId = projectId || null;
+      if (resolvedProjectId) {
+        const [proj] = await pool.query(
+          'SELECT id FROM seo_projects WHERE id = ? AND user_id = ? LIMIT 1',
+          [resolvedProjectId, userId]
+        );
+        if (proj.length === 0) {
+          return res.status(404).json({ success: false, error: 'SEO project not found or unauthorized.' });
+        }
+      } else {
+        const [existingProj] = await pool.query(
+          'SELECT id FROM seo_projects WHERE user_id = ? ORDER BY created_at ASC LIMIT 1',
+          [userId]
+        );
+        if (existingProj.length > 0) {
+          resolvedProjectId = existingProj[0].id;
+        } else {
+          resolvedProjectId = 'seop_' + crypto.randomBytes(4).toString('hex');
+          await pool.query(
+            'INSERT INTO seo_projects (id, user_id, name, domain, target_country) VALUES (?, ?, ?, ?, ?)',
+            [resolvedProjectId, userId, 'Default SEO Workspace', 'workspace.local', 'US']
+          );
+        }
       }
 
       const id = 'kw_' + crypto.randomBytes(4).toString('hex');
@@ -48,13 +87,13 @@ export class SeoController {
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id,
-          projectId || null,
-          keyword,
-          searchVolume || '12,000/mo',
-          difficulty || 'Moderate',
-          difficultyScore || 50,
-          cpc || '$3.50',
-          intent || 'Commercial',
+          resolvedProjectId,
+          String(keyword).trim(),
+          searchVolume || 'N/A',
+          difficulty || 'Unverified',
+          difficultyScore ?? 0,
+          cpc || 'N/A',
+          intent || 'Informational',
           status || 'Targeted'
         ]
       );
@@ -63,12 +102,13 @@ export class SeoController {
         success: true,
         keyword: {
           id,
-          keyword,
-          searchVolume: searchVolume || '12,000/mo',
-          difficulty: difficulty || 'Moderate',
-          difficultyScore: difficultyScore || 50,
-          cpc: cpc || '$3.50',
-          intent: intent || 'Commercial',
+          projectId: resolvedProjectId,
+          keyword: String(keyword).trim(),
+          searchVolume: searchVolume || 'N/A',
+          difficulty: difficulty || 'Unverified',
+          difficultyScore: difficultyScore ?? 0,
+          cpc: cpc || 'N/A',
+          intent: intent || 'Informational',
           status: status || 'Targeted'
         }
       });
@@ -83,17 +123,23 @@ export class SeoController {
   static async updateKeyword(req, res) {
     try {
       const pool = getPool();
+      const userId = req.user?.id;
       const { id } = req.params;
       const { status, searchVolume, difficulty } = req.body;
 
-      await pool.query(
-        `UPDATE seo_keywords
-         SET status = COALESCE(?, status),
-             search_volume = COALESCE(?, search_volume),
-             difficulty = COALESCE(?, difficulty)
-         WHERE id = ?`,
-        [status, searchVolume, difficulty, id]
+      const [result] = await pool.query(
+        `UPDATE seo_keywords k
+         JOIN seo_projects p ON k.project_id = p.id
+         SET k.status = COALESCE(?, k.status),
+             k.search_volume = COALESCE(?, k.search_volume),
+             k.difficulty = COALESCE(?, k.difficulty)
+         WHERE k.id = ? AND p.user_id = ?`,
+        [status || null, searchVolume || null, difficulty || null, id, userId]
       );
+
+      if (result.affectedRows === 0) {
+        return res.status(404).json({ success: false, error: 'Keyword not found or unauthorized.' });
+      }
 
       return res.status(200).json({ success: true, id });
     } catch (err) {
@@ -107,8 +153,17 @@ export class SeoController {
   static async deleteKeyword(req, res) {
     try {
       const pool = getPool();
+      const userId = req.user?.id;
       const { id } = req.params;
-      await pool.query('DELETE FROM seo_keywords WHERE id = ?', [id]);
+      const [result] = await pool.query(
+        `DELETE k FROM seo_keywords k
+         JOIN seo_projects p ON k.project_id = p.id
+         WHERE k.id = ? AND p.user_id = ?`,
+        [id, userId]
+      );
+      if (result.affectedRows === 0) {
+        return res.status(404).json({ success: false, error: 'Keyword not found or unauthorized.' });
+      }
       return res.status(200).json({ success: true, id });
     } catch (err) {
       return res.status(500).json({ success: false, error: err.message });

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   SearchCheck,
   TrendingUp,
@@ -8,11 +8,22 @@ import {
   Compass,
   ArrowUpRight
 } from 'lucide-react';
-import { useApp } from '../../context/AppContext';
+import { apiClient } from '../../services/apiClient';
+import { SEOKeyword } from '../../types';
 import '../../styles/dashboard.css';
 
 export const AdminSEOMarketingPage: React.FC = () => {
-  const { seoKeywords } = useApp();
+  const [seoKeywords, setSeoKeywords] = useState<SEOKeyword[]>([]);
+
+  useEffect(() => {
+    apiClient.getSeoKeywords()
+      .then((res) => setSeoKeywords((res.keywords || []) as unknown as SEOKeyword[]))
+      .catch(() => setSeoKeywords([]));
+  }, []);
+
+  const avgDifficulty = seoKeywords.length > 0
+    ? (seoKeywords.reduce((acc, k) => acc + Number(k.difficultyScore || 0), 0) / seoKeywords.length).toFixed(1)
+    : '0';
 
   return (
     <div className="dashboard-page-container">
@@ -43,8 +54,8 @@ export const AdminSEOMarketingPage: React.FC = () => {
             </div>
             <span className="metric-badge positive">Top Intent</span>
           </div>
-          <div className="metric-value">64,900</div>
-          <div className="metric-label">Aggregated Monthly Search Volume</div>
+          <div className="metric-value">{seoKeywords.length}</div>
+          <div className="metric-label">Tracked Keywords in Database</div>
         </div>
 
         <div className="metric-card">
@@ -52,9 +63,9 @@ export const AdminSEOMarketingPage: React.FC = () => {
             <div className="metric-icon-box" style={{ color: '#34D399', background: 'rgba(16, 185, 129, 0.12)' }}>
               <TrendingUp size={20} />
             </div>
-            <span className="metric-badge positive">Low/Med</span>
+            <span className="metric-badge positive">DB Average</span>
           </div>
-          <div className="metric-value">50.5</div>
+          <div className="metric-value">{avgDifficulty}</div>
           <div className="metric-label">Average Keyword Difficulty Score</div>
         </div>
 

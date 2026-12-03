@@ -42,6 +42,7 @@ import {
   Lock
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { apiClient } from '../../services/apiClient';
 import { HireCreatorModal } from '../../components/modals/HireCreatorModal';
 import '../../styles/dashboard.css';
 import './CreatorStudioPage.css';
@@ -413,10 +414,30 @@ const VETTED_CREATORS_DIRECTORY: VettedCreatorItem[] = [
 export const CreatorStudioPage: React.FC = () => {
   const {
     user,
-    creatorSubmissions,
-    addCreatorSubmission,
+    saveToLibrary,
     showToast
   } = useApp();
+
+  const [dbSubmissions, setDbSubmissions] = useState<Array<{
+    id: string;
+    title: string;
+    type: string;
+    category: string;
+    status: string;
+    downloads: number;
+    feedback?: string;
+    submitted_at?: string;
+    submittedAt?: string;
+  }>>([]);
+
+  useEffect(() => {
+    if (!user) {
+      setDbSubmissions([]);
+      return;
+    }
+    apiClient.getCreatorProfile().catch(() => {});
+    apiClient.getCreatorSubmissions().then((r) => setDbSubmissions((r.submissions || []) as typeof dbSubmissions)).catch(() => {});
+  }, [user?.id]);
 
   // Navigation Tabs with Route Sync
   type CreatorTabType =
@@ -526,7 +547,7 @@ export const CreatorStudioPage: React.FC = () => {
   const [recommendedModel, setRecommendedModel] = useState('Zunme Omni-4');
 
   // Handle Form Submission
-  const handleUploadSubmit = (e: React.FormEvent) => {
+  const handleUploadSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim() || !description.trim() || !fullPrompt.trim()) {
       showToast('Please provide a title, description, and full prompt instructions', 'warning');
@@ -559,22 +580,31 @@ export const CreatorStudioPage: React.FC = () => {
       recommendedModel
     };
 
-    setCommunityAssets([newAsset, ...communityAssets]);
-
-    addCreatorSubmission({
-      title: title.trim(),
-      type,
-      category,
-      status: 'APPROVED',
-      feedback: 'Verified automated editorial validation passed.'
-    });
-
-    showToast(`Published "${title.trim()}" to the Creator Showcase!`, 'success');
-
-    setTitle('');
-    setDescription('');
-    setFullPrompt('');
-    setActiveTab('Marketplace & Showcase');
+    try {
+      const created = await apiClient.createCreatorSubmission({
+        title: title.trim(),
+        type,
+        category
+      });
+      if (created.submission) {
+        setDbSubmissions((prev) => [created.submission as (typeof dbSubmissions)[number], ...prev]);
+      }
+      await saveToLibrary({
+        title: title.trim(),
+        contentType: 'TEXT',
+        content: fullPrompt.trim(),
+        previewText: description.trim(),
+        tags: parsedTags.length > 0 ? parsedTags : ['AI', category]
+      });
+      setCommunityAssets([newAsset, ...communityAssets]);
+      showToast(`Submitted "${title.trim()}" to Creator Studio & My Library!`, 'success');
+      setTitle('');
+      setDescription('');
+      setFullPrompt('');
+      setActiveTab('Marketplace & Showcase');
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Failed to submit asset.', 'error');
+    }
   };
 
   // 1-Click Actions
@@ -585,8 +615,14 @@ export const CreatorStudioPage: React.FC = () => {
     setTimeout(() => setCopiedPromptId(null), 2500);
   };
 
-  const handleForkToLibrary = (asset: CommunityMarketplaceAsset) => {
-    showToast(`Blueprint "${asset.title}" successfully forked to your Personal Library!`, 'success');
+  const handleForkToLibrary = async (asset: CommunityMarketplaceAsset) => {
+    await saveToLibrary({
+      title: asset.title,
+      contentType: 'TEXT',
+      content: asset.fullPrompt,
+      previewText: asset.description,
+      tags: asset.tags
+    });
   };
 
   const handleDownloadAsset = (asset: CommunityMarketplaceAsset) => {
@@ -1620,11 +1656,11 @@ export const CreatorStudioPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody>
-                {creatorSubmissions.map((sub) => (
+                {dbSubmissions.map((sub) => (
                   <tr key={sub.id}>
                     <td style={{ fontWeight: '700', color: '#111625' }}>{sub.title}</td>
                     <td>{sub.type} • {sub.category}</td>
-                    <td>{new Date(sub.submittedAt).toLocaleDateString()}</td>
+                    <td>{new Date(sub.submittedAt || sub.submitted_at || Date.now()).toLocaleDateString()}</td>
                     <td>
                       <span
                         className={`status-chip ${

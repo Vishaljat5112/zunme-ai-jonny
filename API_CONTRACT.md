@@ -28,8 +28,8 @@
 | `POST /api/auth/login` | `AuthController.login` | `LoginPage` → `AppContext` | Email/password login; returns `{ user, token }` |
 | `POST /api/auth/persona-login` | `AuthController.personaLogin` | `LoginPage`, `DashboardLoginModal` | **Dev/Demo only** (`403` when `NODE_ENV=production` or `ENABLE_DEMO_PERSONA_LOGIN!=true`) |
 | `GET /api/plans` | `PlanController.listPlans` | None | Public pricing plans catalog |
-| `GET /api/store/products`, `/store/categories` | `StoreController` | None | Public store catalog |
-| `GET /api/warehouse/categories`, `/warehouse/templates`, `/warehouse/templates/:id` | `WarehouseController` | None | Public AI warehouse catalog |
+| `GET /api/store/products`, `/store/categories` | `StoreController` | `apiClient` (`ZunmeStorePage`) | Public store catalog |
+| `GET /api/warehouse/categories`, `/warehouse/templates`, `/warehouse/templates/:id` | `WarehouseController` | `apiClient` (`AIWarehousePage`) | Public AI warehouse catalog |
 
 ### 2.2 Guest-Allowed Endpoints (Isolated `guest_*` Session or JWT)
 | Method & Path | Controller | Frontend Consumer | DB Tables |
@@ -51,10 +51,10 @@
 | **CRM nErgy** | `GET /crm/metrics`, CRUD `/crm/contacts` (+ `bulk-import`), `/crm/deals` (+ `/:id/stage`, `/:id/convert-to-project`), `/crm/activities`, `/crm/projects`, `/crm/tasks`, `POST /crm/ai/copilot` | `BusinessWorkspacePage` (`25` `apiClient` calls) | `crm_contacts`, `crm_deals`, `crm_activities`, `crm_projects`, `crm_tasks`, `platform_settings` |
 | **Notifications** | `GET/POST /notifications`, `PATCH /:id/read`, `POST /mark-all-read`, `DELETE /:id`, `DELETE /clear-all` | `apiClient` (`NotificationBell`) | `notifications` |
 | **Search History & Memory** | `GET/DELETE /search/history*`, `GET/POST/DELETE /memory*` | **None** | `search_history`, `user_memories` |
-| **SEO / Ads / Social** | `/seo/keywords*`, `/seo/projects*`, `POST /seo/crawl` (SSRF-hardened), `/ads/campaigns*`, `/social/accounts*`, `/social/posts*`, `/social/calendar` | **None** | `seo_*`, `ad_*`, `social_*` |
-| **Store / Merchant / Mail** | `POST/GET /store/orders*`, `GET/PATCH /merchant/*`, `GET/POST /mail/*` | **None** | `store_orders`, `merchant_*`, `email_*` |
-| **Creator / Support / Usage / Subs** | `/creator/*`, `/support/tickets*`, `/usage/me`, `/usage/my`, `/usage/history`, `/subscriptions/me` | **None** | `creator_*`, `support_*`, `usage_records`, `user_subscriptions` |
-| **Warehouse Writes** | `POST/PATCH /warehouse/templates*`, `POST /warehouse/templates/:id/deploy`, `GET /warehouse/deployments` | **None** | `warehouse_templates`, `user_template_deployments` |
+| **SEO / Ads / Social** | `/seo/keywords*`, `/seo/projects*`, `POST /seo/crawl` (SSRF-hardened), `/ads/campaigns*`, `/social/accounts*`, `/social/posts*`, `/social/calendar` | `apiClient` (`SEOWorkspacePage`, `ZunmeAdsPage`, `SocialSchedulerPage`) | `seo_*`, `ad_*`, `social_*` |
+| **Store / Merchant / Mail** | `POST/GET /store/orders*`, `GET/PATCH /merchant/*`, `GET/POST /mail/*` | `apiClient` (`ZunmeStorePage`, `MerchantZonePage`, `ZBoxPage`) | `store_orders`, `merchant_*`, `email_*` |
+| **Creator / Support / Usage / Subs** | `/creator/*`, `/support/tickets*` (owner or Admin/SuperAdmin), `/usage/me`, `/usage/my`, `/usage/history`, `/subscriptions/me` | `apiClient` (`CreatorStudioPage`, `UserUsagePlanPage`, `UserHelpSupportPage`) | `creator_*`, `support_*`, `usage_records`, `user_subscriptions` |
+| **Warehouse Writes** | `POST/PATCH /warehouse/templates*`, `POST /warehouse/templates/:id/deploy`, `GET /warehouse/deployments` | `apiClient` (`AIWarehousePage`) | `warehouse_templates`, `user_template_deployments` |
 | **AI Gateway / Vision / Images / Knowledge / Integration Mgmt** | `/gateway/*`, `POST /ai/image/analyze`, `POST /images/generate`, `GET /images/file/:filename` (`requireAuth` + owner check), `/knowledge/*`, `/integration/list`, `/integration/:softwareId*` | `apiClient` (`ImageStudio`), `AiGenerate` | `library_items` (`IMAGE`), `knowledge_*`, `software_*` |
 
 ### 2.4 Admin & Super Admin Endpoints (`requireRole`)
@@ -62,10 +62,10 @@
 |---|---|---|
 | `GET /api/auth/admin-check` | `ADMIN`, `SUPER_ADMIN` | `ProtectedRoute` |
 | `GET /api/auth/superadmin-check` | `SUPER_ADMIN` | `ProtectedRoute` |
-| `GET /api/health/benchmark`, `/admin/metrics`, `/admin/users`, `PATCH /admin/users/:id`, `GET /admin/audit-logs`, `/admin/usage`, `/admin/reports/*`, `/admin/creator/*`, `/admin/support/*`, `/admin/plans`, `POST /admin/users/:id/assign-plan`, `/admin/settings`, `/admin/settings/:key` | `ADMIN`, `SUPER_ADMIN` (with `SUPER_ADMIN` required in `updateUserStatus` for role edits) | **None** (except `ProtectedRoute` checks) |
+| `GET /api/health/benchmark`, `/admin/metrics`, `/admin/users`, `PATCH /api/admin/users/:id`, `GET /admin/audit-logs`, `/admin/usage`, `/admin/reports/*`, `/admin/creator/*`, `/admin/support/*`, `/admin/plans`, `POST /admin/users/:id/assign-plan`, `/admin/settings`, `/admin/settings/:key` | `ADMIN`, `SUPER_ADMIN` (with `SUPER_ADMIN` required in `updateUserStatus` for role edits) | `apiClient` (`AdminDashboardPage`, `AdminUserManagementPage`, `AdminSupportModerationPage`, `AdminReportsPage`, `AdminCreatorManagementPage`, `SuperAdminDashboardPage`, `SuperAdminUsersPage`, `SuperAdminAuditLogsPage`) |
 | `GET /admin/charts/stats`, `GET/PATCH /admin/charts/settings` | `ADMIN`, `SUPER_ADMIN` | `AdminAIToolsPage` |
 | `GET /admin/crm/stats`, `GET/PATCH /admin/crm/settings` | `ADMIN`, `SUPER_ADMIN` | `AdminIntegrationsPage`, `SuperAdminSettingsPage` |
-| `PATCH /admin/settings`, `POST/PATCH/DELETE /admin/plans*` | `SUPER_ADMIN` | **None** |
+| `PATCH /admin/settings`, `POST/PATCH/DELETE /admin/plans*` | `SUPER_ADMIN` | `apiClient` (`SuperAdminSettingsPage`, `SuperAdminPlansPage`) |
 
 ### 2.5 External Integration Endpoints (`SoftwareIdentityAuth`)
 - `POST /api/integration/chat`, `GET /api/integration/:softwareId/conversations` — authenticated via `x-software-id` & integration key/token.
