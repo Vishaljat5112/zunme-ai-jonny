@@ -149,9 +149,24 @@ export class LibraryController {
         }
       }
 
+      if (folderId) {
+        const [folderRows] = await pool.query(
+          'SELECT id FROM library_folders WHERE id = ? AND user_id = ? LIMIT 1',
+          [folderId, userId]
+        );
+        if (folderRows.length === 0) {
+          return res.status(404).json({ success: false, error: 'Folder not found or unauthorized.' });
+        }
+      }
+
       const id = 'lib_' + crypto.randomBytes(6).toString('hex');
       const safePreview = previewText || content.slice(0, 160) + '...';
-      const metaStr = sourceMetadata ? JSON.stringify(sourceMetadata) : null;
+      let sanitizedMeta = sourceMetadata;
+      if (contentType === 'IMAGE' && sanitizedMeta && typeof sanitizedMeta === 'object' && !Array.isArray(sanitizedMeta)) {
+        const { filename: _f, promptId: _p, ...rest } = sanitizedMeta;
+        sanitizedMeta = rest;
+      }
+      const metaStr = sanitizedMeta ? JSON.stringify(sanitizedMeta) : null;
       const tagsStr = tags ? JSON.stringify(tags) : '[]';
 
       await pool.query(
@@ -211,8 +226,8 @@ export class LibraryController {
         }
       }
 
-      // Validate chart JSON if content is provided
-      if (content) {
+      // Validate chart JSON only when updating a CHART item
+      if (existing[0].content_type === 'CHART' && content) {
         try {
           const parsed = typeof content === 'string' ? JSON.parse(content) : content;
           if (parsed && typeof parsed === 'object') {
@@ -228,15 +243,30 @@ export class LibraryController {
         }
       }
 
-      const metaStr = sourceMetadata !== undefined ? (sourceMetadata ? JSON.stringify(sourceMetadata) : null) : null;
-      const tagsStr = tags !== undefined ? (tags ? JSON.stringify(tags) : '[]') : null;
+      const hasFolderId = Object.prototype.hasOwnProperty.call(req.body || {}, 'folderId');
+      if (hasFolderId && folderId) {
+        const [folderRows] = await pool.query(
+          'SELECT id FROM library_folders WHERE id = ? AND user_id = ? LIMIT 1',
+          [folderId, userId]
+        );
+        if (folderRows.length === 0) {
+          return res.status(404).json({ success: false, error: 'Folder not found or unauthorized.' });
+        }
+      }
 
+      let sanitizedMeta = sourceMetadata;
+      if (existing[0].content_type === 'IMAGE' && sanitizedMeta && typeof sanitizedMeta === 'object' && !Array.isArray(sanitizedMeta)) {
+        const { filename: _f, promptId: _p, ...rest } = sanitizedMeta;
+        sanitizedMeta = rest;
+      }
+      const metaStr = sanitizedMeta !== undefined ? (sanitizedMeta ? JSON.stringify(sanitizedMeta) : null) : null;
+      const tagsStr = tags !== undefined ? (tags ? JSON.stringify(tags) : '[]') : null;
       const [result] = await pool.query(
         `UPDATE library_items 
          SET title = COALESCE(?, title),
              content = COALESCE(?, content),
              preview_text = COALESCE(?, preview_text),
-             folder_id = COALESCE(?, folder_id),
+             folder_id = CASE WHEN ? = 1 THEN ? ELSE folder_id END,
              source_metadata = CASE WHEN ? IS NOT NULL THEN ? ELSE source_metadata END,
              tags = CASE WHEN ? IS NOT NULL THEN ? ELSE tags END,
              updated_at = CURRENT_TIMESTAMP
@@ -245,6 +275,7 @@ export class LibraryController {
           title || null,
           content || null,
           previewText || null,
+          hasFolderId ? 1 : 0,
           folderId || null,
           metaStr, metaStr,
           tagsStr, tagsStr,
@@ -253,7 +284,7 @@ export class LibraryController {
         ]
       );
 
-      if (result.matchedRows === 0) {
+      if (result.affectedRows === 0) {
         return res.status(404).json({ success: false, error: 'Library item not found or unauthorized.' });
       }
 
@@ -309,13 +340,21 @@ export class LibraryController {
         return res.status(401).json({ success: false, error: 'Authentication required.' });
       }
       const userId = req.user.id;
-      const { name, color } = req.body;
+      const { name, color } = req.body || {};
+      const cleanName = typeof name === 'string' ? name.trim() : '';
+      if (!cleanName) {
+        return res.status(400).json({ success: false, error: 'Folder name is required.' });
+      }
+      const cleanColor = (typeof color === 'string' && color.trim()) ? color.trim() : '#6E56CF';
       const id = 'fld_' + crypto.randomBytes(6).toString('hex');
       await pool.query(
         'INSERT INTO library_folders (id, user_id, name, color) VALUES (?, ?, ?, ?)',
-        [id, userId, name || 'New Folder', color || '#6E56CF']
+        [id, userId, cleanName, cleanColor]
       );
-      return res.status(201).json({ success: true, folder: { id, name, color } });
+      return res.status(201).json({
+        success: true,
+        folder: { id, name: cleanName, color: cleanColor, created_at: new Date().toISOString() }
+      });
     } catch (err) {
       return res.status(500).json({ success: false, error: err.message });
     }

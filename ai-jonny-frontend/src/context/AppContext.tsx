@@ -23,7 +23,8 @@ import {
   CalendarEvent,
   PlatformIntegration
 } from '../types';
-import { apiClient, BackendUser } from '../services/apiClient';
+import { apiClient, BackendUser, LibraryFolderItem } from '../services/apiClient';
+import { aiService } from '../services/aiService';
 
 interface AppContextType {
   // Auth
@@ -32,7 +33,7 @@ interface AppContextType {
   login: (email: string, pass: string) => Promise<boolean>;
   register: (fullName: string, email: string, pass: string) => Promise<boolean>;
   logout: () => void;
-  updateProfile: (fullName: string) => void;
+  updateProfile: (fullName: string) => Promise<boolean>;
   toggleRole: () => void;
   setRole: (role: UserRole) => void;
   loginWithRole: (role: UserRole, targetName?: string) => Promise<boolean>;
@@ -44,6 +45,7 @@ interface AppContextType {
   isAiResponding: boolean;
   createNewChat: () => void;
   selectConversation: (id: string) => void;
+  renameConversation: (id: string, title: string) => Promise<boolean>;
   sendMessage: (
     content: string,
     options?: { model?: string; webSearch?: boolean; attachmentIds?: string[] }
@@ -53,24 +55,35 @@ interface AppContextType {
   // Web Search
   searchResult: SearchResult | null;
   isSearching: boolean;
-  executeSearch: (query: string) => void;
+  searchError: string | null;
+  executeSearch: (query: string) => Promise<void>;
   clearSearch: () => void;
 
   // Content Studio
   generatedContent: GeneratedContent | null;
   isGeneratingContent: boolean;
+  contentError: string | null;
   generateContent: (params: {
     category: ContentCategory;
     format: ContentFormat;
     instructions: string;
     tone: ContentTone;
     length: ContentLength;
-  }) => void;
+  }) => Promise<void>;
 
   // My Library
   libraryItems: SavedLibraryItem[];
-  saveToLibrary: (item: Omit<SavedLibraryItem, 'id' | 'createdAt'>) => void;
-  deleteFromLibrary: (id: string) => void;
+  libraryFolders: LibraryFolderItem[];
+  isLibraryLoading: boolean;
+  libraryError: string | null;
+  refreshLibrary: () => Promise<void>;
+  saveToLibrary: (item: Omit<SavedLibraryItem, 'id' | 'createdAt'>) => Promise<boolean>;
+  updateLibraryItem: (
+    id: string,
+    updates: Partial<Pick<SavedLibraryItem, 'title' | 'content' | 'previewText' | 'folderId' | 'tags'>>
+  ) => Promise<boolean>;
+  deleteFromLibrary: (id: string) => Promise<boolean>;
+  createLibraryFolder: (name: string, color?: string) => Promise<LibraryFolderItem | null>;
 
   // Toasts
   toasts: ToastMessage[];
@@ -675,12 +688,19 @@ const INITIAL_INTEGRATIONS: PlatformIntegration[] = [
   }
 ];
 
+const createInitialGuestConversation = (): Conversation => ({
+  id: 'conv_guest_' + Date.now(),
+  title: 'New Conversation',
+  createdAt: new Date().toISOString(),
+  updatedAt: new Date().toISOString()
+});
+
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
   const [isAuthLoading, setIsAuthLoading] = useState<boolean>(true);
-  const [conversations, setConversations] = useState<Conversation[]>(INITIAL_CONVERSATIONS);
-  const [activeConversationId, setActiveConversationId] = useState<string>('conv_1');
-  const [messagesRecord, setMessagesRecord] = useState<Record<string, ChatMessage[]>>(INITIAL_MESSAGES);
+  const [conversations, setConversations] = useState<Conversation[]>(() => [createInitialGuestConversation()]);
+  const [activeConversationId, setActiveConversationId] = useState<string>(() => conversations[0]?.id || 'conv_guest');
+  const [messagesRecord, setMessagesRecord] = useState<Record<string, ChatMessage[]>>({});
   const [isAiResponding, setIsAiResponding] = useState<boolean>(false);
 
   // Helper to map backend user record to frontend User interface
@@ -695,11 +715,35 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
 
   // Hydrate user conversations & library from real MySQL backend
+  const refreshLibrary = React.useCallback(async () => {
+    if (!apiClient.getToken()) {
+      setLibraryItems([]);
+      setLibraryFolders([]);
+      setLibraryError(null);
+      return;
+    }
+    setIsLibraryLoading(true);
+    setLibraryError(null);
+    try {
+      const [items, folders] = await Promise.all([
+        apiClient.getLibraryItems(),
+        apiClient.getLibraryFolders()
+      ]);
+      setLibraryItems(items);
+      setLibraryFolders(folders);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to load library items.';
+      setLibraryError(msg);
+    } finally {
+      setIsLibraryLoading(false);
+    }
+  }, []);
+
   const hydrateUserData = React.useCallback(async () => {
     try {
-      const [convs, items] = await Promise.allSettled([
+      const [convs] = await Promise.allSettled([
         apiClient.getConversations(),
-        apiClient.getLibraryItems()
+        refreshLibrary()
       ]);
 
       if (convs.status === 'fulfilled' && convs.value.length > 0) {
@@ -725,14 +769,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setActiveConversationId(newId);
         setMessagesRecord({ [newId]: [] });
       }
-
-      if (items.status === 'fulfilled') {
-        setLibraryItems(items.value);
-      }
     } catch (err) {
       console.warn('Hydration error:', err);
     }
-  }, []);
+  }, [refreshLibrary]);
 
   // Session Hydration on initial mount
   React.useEffect(() => {
@@ -778,13 +818,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Search State
   const [searchResult, setSearchResult] = useState<SearchResult | null>(null);
   const [isSearching, setIsSearching] = useState<boolean>(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
 
   // Studio State
   const [generatedContent, setGeneratedContent] = useState<GeneratedContent | null>(null);
   const [isGeneratingContent, setIsGeneratingContent] = useState<boolean>(false);
+  const [contentError, setContentError] = useState<string | null>(null);
 
-  // Library State
-  const [libraryItems, setLibraryItems] = useState<SavedLibraryItem[]>(INITIAL_LIBRARY_ITEMS);
+  // Library State (Real MySQL persistence, no mock fallback)
+  const [libraryItems, setLibraryItems] = useState<SavedLibraryItem[]>([]);
+  const [libraryFolders, setLibraryFolders] = useState<LibraryFolderItem[]>([]);
+  const [isLibraryLoading, setIsLibraryLoading] = useState<boolean>(false);
+  const [libraryError, setLibraryError] = useState<string | null>(null);
 
   // Toast System
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -859,18 +904,35 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const logout = () => {
     apiClient.logout();
+    const guestConv = createInitialGuestConversation();
     setUser(null);
-    setConversations(INITIAL_CONVERSATIONS);
-    setActiveConversationId('conv_1');
-    setMessagesRecord(INITIAL_MESSAGES);
-    setLibraryItems(INITIAL_LIBRARY_ITEMS);
+    setConversations([guestConv]);
+    setActiveConversationId(guestConv.id);
+    setMessagesRecord({ [guestConv.id]: [] });
+    setLibraryItems([]);
+    setLibraryFolders([]);
+    setLibraryError(null);
+    setSearchResult(null);
+    setSearchError(null);
+    setGeneratedContent(null);
+    setContentError(null);
     showToast('Signed out of workspace', 'info');
   };
 
-  const updateProfile = (fullName: string) => {
-    if (user) {
-      setUser({ ...user, fullName });
-      showToast('Profile information saved', 'success');
+  const updateProfile = async (fullName: string): Promise<boolean> => {
+    if (!user) {
+      showToast('Please sign in to update your profile', 'warning');
+      return false;
+    }
+    try {
+      const updated = await apiClient.updateProfile(fullName);
+      setUser(mapBackendUser(updated));
+      showToast('Profile information saved to database', 'success');
+      return true;
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to update profile.';
+      showToast(msg, 'error');
+      return false;
     }
   };
 
@@ -946,6 +1008,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         console.warn('Error fetching conversation messages:', err);
       }
     }
+  };
+
+  const renameConversation = async (id: string, title: string): Promise<boolean> => {
+    const trimmed = title.trim();
+    if (!trimmed) return false;
+
+    if (user) {
+      try {
+        const updated = await apiClient.renameConversation(id, trimmed);
+        setConversations((prev) =>
+          prev.map((c) => (c.id === id ? { ...c, title: updated.title, updatedAt: updated.updatedAt } : c))
+        );
+        showToast('Conversation renamed', 'success');
+        return true;
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'Failed to rename conversation.';
+        showToast(msg, 'error');
+        return false;
+      }
+    }
+
+    setConversations((prev) =>
+      prev.map((c) => (c.id === id ? { ...c, title: trimmed, updatedAt: new Date().toISOString() } : c))
+    );
+    showToast('Conversation renamed', 'success');
+    return true;
   };
 
   const deleteConversation = (id: string) => {
@@ -1092,55 +1180,51 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  // Web Search Simulation
-  const executeSearch = (query: string) => {
-    if (!query.trim()) return;
+  // Real AI & Workspace Search
+  const executeSearch = async (query: string) => {
+    const trimmed = query.trim();
+    if (!trimmed) return;
     setIsSearching(true);
+    setSearchError(null);
 
-    setTimeout(() => {
-      const simulatedResult: SearchResult = {
-        query,
-        timestamp: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-        summary: `Comprehensive synthesis for "${query}": Recent 2026 reports highlight accelerated adoption across commercial industries. Key drivers include increased workflow automation, real-time citation verification, and decentralized creator tooling. Industry analysts project a 42% compound annual growth rate through 2028, with enterprise pilots transitioning into permanent production infrastructure.`,
-        sources: [
-          {
-            id: 's1',
-            title: `Global Trends & Technical Analysis: ${query}`,
-            url: `https://techinsights-journal.com/reports/${encodeURIComponent(query.slice(0, 20))}`,
-            domain: 'techinsights-journal.com',
-            snippet: `In-depth investigation detailing operational benchmarks, architecture diagrams, and field performance metrics related to ${query}.`,
-            publishedDate: 'Oct 11, 2026'
-          },
-          {
-            id: 's2',
-            title: `Executive Whitepaper: Implementing Modern Solutions`,
-            url: `https://business-strategy-review.io/insights/${encodeURIComponent(query.slice(0, 15))}`,
-            domain: 'business-strategy-review.io',
-            snippet: `Case studies demonstrating practical efficiency gains, safety protocols, and implementation timelines.`,
-            publishedDate: 'Oct 04, 2026'
-          },
-          {
-            id: 's3',
-            title: `Engineering Review & Standards Overview`,
-            url: `https://open-standards-consortium.org/docs/2026`,
-            domain: 'open-standards-consortium.org',
-            snippet: `Formal consensus guidelines, interoperability specifications, and reliability evaluations.`,
-            publishedDate: 'Sep 27, 2026'
-          }
-        ]
-      };
-      setSearchResult(simulatedResult);
+    try {
+      const res = await apiClient.search(trimmed);
+      setSearchResult({
+        query: res.query || trimmed,
+        summary: res.summary || `Search completed for "${trimmed}".`,
+        sources: res.sources || [],
+        conversations: res.conversations || [],
+        messages: res.messages || [],
+        totalCount: res.totalCount ?? 0,
+        timestamp:
+          res.timestamp ||
+          new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+      });
+      const sourceCount = (res.sources || []).length;
+      const localCount = (res.conversations || []).length + (res.messages || []).length;
+      showToast(
+        sourceCount > 0
+          ? `Search completed with ${sourceCount} web sources`
+          : `Search completed (${localCount} workspace matches)`,
+        'success'
+      );
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Search request failed.';
+      setSearchError(msg);
+      setSearchResult(null);
+      showToast(msg, 'error');
+    } finally {
       setIsSearching(false);
-      showToast('Search completed with 3 verified sources', 'success');
-    }, 1300);
+    }
   };
 
   const clearSearch = () => {
     setSearchResult(null);
+    setSearchError(null);
   };
 
-  // Content Studio Simulation
-  const generateContent = (params: {
+  // Real AI Content Studio Generation (/api/ai/generate)
+  const generateContent = async (params: {
     category: ContentCategory;
     format: ContentFormat;
     instructions: string;
@@ -1148,56 +1232,119 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     length: ContentLength;
   }) => {
     setIsGeneratingContent(true);
-    setTimeout(() => {
-      const formatTitle = params.format.replace('_', ' ').toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
-      const mockResult: GeneratedContent = {
+    setContentError(null);
+    try {
+      const formatTitle = params.format
+        .replace(/_/g, ' ')
+        .toLowerCase()
+        .replace(/\b\w/g, (c) => c.toUpperCase());
+
+      const systemPrompt = `You are Zunme AI Content Studio. Produce clean, ready-to-use ${formatTitle} copy in a ${params.tone} tone with target length ${params.length}. Use clear markdown headings or bullets where appropriate.`;
+      const prompt = `Category: ${params.category}\nFormat: ${formatTitle}\nTone: ${params.tone}\nTarget Length: ${params.length}\n\nInstructions:\n${params.instructions.trim()}`;
+
+      const res = await aiService.generateCompletion(prompt, {
+        systemPrompt,
+        context: 'CONTENT_BUILDER'
+      });
+
+      if (!res.success || !res.content) {
+        throw new Error(res.error || 'AI provider returned empty content.');
+      }
+
+      const words = res.wordCount ?? res.content.trim().split(/\s+/).filter(Boolean).length;
+      setGeneratedContent({
         id: 'gen_' + Date.now(),
-        title: `${formatTitle}: ${params.instructions.slice(0, 28)}...`,
+        title: `${formatTitle}: ${params.instructions.trim().slice(0, 36)}${params.instructions.trim().length > 36 ? '...' : ''}`,
         category: params.category,
         format: params.format,
         tone: params.tone,
         length: params.length,
-        content: generateSimulatedStudioCopy(params),
-        wordCount: params.length.includes('150') ? 145 : params.length.includes('500') ? 480 : 890,
-        createdAt: new Date().toISOString()
-      };
-      setGeneratedContent(mockResult);
+        content: res.content,
+        wordCount: words,
+        createdAt: res.timestamp || new Date().toISOString()
+      });
+      showToast('Content generated via Zunme AI!', 'success');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'AI content generation failed.';
+      setContentError(msg);
+      showToast(msg, 'error');
+    } finally {
       setIsGeneratingContent(false);
-      showToast('Content successfully drafted!', 'success');
-    }, 1200);
+    }
   };
 
-  // Library Functions
-  const saveToLibrary = async (item: Omit<SavedLibraryItem, 'id' | 'createdAt'>) => {
-    if (user) {
-      try {
-        const saved = await apiClient.createLibraryItem(item);
-        setLibraryItems((prev) => [saved, ...prev.filter((i) => i.id !== saved.id)]);
-        showToast(`Saved "${saved.title}" to My Library`, 'success');
-        return;
-      } catch (err) {
-        console.warn('Backend saveToLibrary error, falling back to local state:', err);
-      }
+  // Library Functions (Strict Backend Persistence)
+  const saveToLibrary = async (item: Omit<SavedLibraryItem, 'id' | 'createdAt'>): Promise<boolean> => {
+    if (!user) {
+      showToast('Please sign in to save items to your Library', 'warning');
+      return false;
     }
-    const newItem: SavedLibraryItem = {
-      ...item,
-      id: 'lib_' + Date.now(),
-      createdAt: new Date().toISOString()
-    };
-    setLibraryItems((prev) => [newItem, ...prev]);
-    showToast(`Saved "${newItem.title}" to My Library`, 'success');
+    try {
+      const saved = await apiClient.createLibraryItem(item);
+      setLibraryItems((prev) => [saved, ...prev.filter((i) => i.id !== saved.id)]);
+      showToast(`Saved "${saved.title}" to My Library`, 'success');
+      return true;
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to save item to Library.';
+      showToast(msg, 'error');
+      return false;
+    }
   };
 
-  const deleteFromLibrary = async (id: string) => {
-    if (user) {
-      try {
-        await apiClient.deleteLibraryItem(id);
-      } catch (err) {
-        console.warn('Backend deleteFromLibrary error:', err);
-      }
+  const updateLibraryItem = async (
+    id: string,
+    updates: Partial<Pick<SavedLibraryItem, 'title' | 'content' | 'previewText' | 'folderId' | 'tags'>>
+  ): Promise<boolean> => {
+    if (!user) {
+      showToast('Please sign in to edit Library items', 'warning');
+      return false;
     }
-    setLibraryItems((prev) => prev.filter((item) => item.id !== id));
-    showToast('Item removed from Library', 'info');
+    try {
+      await apiClient.updateLibraryItem(id, updates);
+      setLibraryItems((prev) =>
+        prev.map((item) => (item.id === id ? { ...item, ...updates } : item))
+      );
+      showToast('Library item updated', 'success');
+      return true;
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to update Library item.';
+      showToast(msg, 'error');
+      return false;
+    }
+  };
+
+  const deleteFromLibrary = async (id: string): Promise<boolean> => {
+    if (!user) {
+      showToast('Please sign in to delete Library items', 'warning');
+      return false;
+    }
+    try {
+      await apiClient.deleteLibraryItem(id);
+      setLibraryItems((prev) => prev.filter((item) => item.id !== id));
+      showToast('Item removed from Library', 'info');
+      return true;
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to delete Library item.';
+      showToast(msg, 'error');
+      return false;
+    }
+  };
+
+  const createLibraryFolder = async (name: string, color?: string): Promise<LibraryFolderItem | null> => {
+    if (!user) {
+      showToast('Please sign in to create folders', 'warning');
+      return null;
+    }
+    try {
+      const folder = await apiClient.createLibraryFolder(name, color);
+      setLibraryFolders((prev) => [...prev, folder].sort((a, b) => a.name.localeCompare(b.name)));
+      showToast(`Folder "${folder.name}" created`, 'success');
+      return folder;
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to create folder.';
+      showToast(msg, 'error');
+      return null;
+    }
   };
 
   const toggleUserStatus = (id: string) => {
@@ -1331,18 +1478,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         isAiResponding,
         createNewChat,
         selectConversation,
+        renameConversation,
         sendMessage,
         deleteConversation,
         searchResult,
         isSearching,
+        searchError,
         executeSearch,
         clearSearch,
         generatedContent,
         isGeneratingContent,
+        contentError,
         generateContent,
         libraryItems,
+        libraryFolders,
+        isLibraryLoading,
+        libraryError,
+        refreshLibrary,
         saveToLibrary,
+        updateLibraryItem,
         deleteFromLibrary,
+        createLibraryFolder,
         toasts,
         showToast,
         adminUsers,

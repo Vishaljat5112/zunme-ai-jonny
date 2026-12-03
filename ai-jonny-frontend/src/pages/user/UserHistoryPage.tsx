@@ -18,9 +18,9 @@ export const UserHistoryPage: React.FC = () => {
   const {
     conversations,
     selectConversation,
+    renameConversation,
     deleteConversation,
-    createNewChat,
-    showToast
+    createNewChat
   } = useApp();
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -43,15 +43,13 @@ export const UserHistoryPage: React.FC = () => {
     setEditTitle(title);
   };
 
-  const handleSaveRename = (id: string, e: React.MouseEvent) => {
+  const handleSaveRename = async (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
     if (!editTitle.trim()) return;
-    const conv = conversations.find((c) => c.id === id);
-    if (conv) {
-      conv.title = editTitle.trim();
+    const ok = await renameConversation(id, editTitle.trim());
+    if (ok) {
+      setEditingId(null);
     }
-    setEditingId(null);
-    showToast('Conversation renamed', 'success');
   };
 
   return (

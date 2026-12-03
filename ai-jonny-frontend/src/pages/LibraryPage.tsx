@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { NavLink } from 'react-router-dom';
 import {
   Search,
@@ -11,33 +11,86 @@ import {
   ExternalLink,
   Globe,
   Tag,
-  AlertTriangle
+  AlertTriangle,
+  Folder,
+  FolderPlus,
+  Plus,
+  Pencil,
+  RefreshCw
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { LibraryCategory, SavedLibraryItem } from '../types';
 import './LibraryPage.css';
 
 export const LibraryPage: React.FC = () => {
-  const { libraryItems, deleteFromLibrary, showToast } = useApp();
+  const {
+    user,
+    libraryItems,
+    libraryFolders,
+    isLibraryLoading,
+    libraryError,
+    refreshLibrary,
+    saveToLibrary,
+    updateLibraryItem,
+    deleteFromLibrary,
+    createLibraryFolder,
+    showToast
+  } = useApp();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<LibraryCategory>('ALL');
+  const [selectedFolderId, setSelectedFolderId] = useState<string>('ALL');
+  const [sortBy, setSortBy] = useState<'newest' | 'oldest' | 'title'>('newest');
+
   const [viewingItem, setViewingItem] = useState<SavedLibraryItem | null>(null);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deletingItem, setDeletingItem] = useState<SavedLibraryItem | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  // Filter items
+  const [showCreateModal, setShowCreateModal] = useState(false);
+  const [newTitle, setNewTitle] = useState('');
+  const [newType, setNewType] = useState<'TEXT' | 'RESEARCH' | 'MARKETING'>('TEXT');
+  const [newContent, setNewContent] = useState('');
+  const [newFolderId, setNewFolderId] = useState<string>('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const [editingItem, setEditingItem] = useState<SavedLibraryItem | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editContent, setEditContent] = useState('');
+  const [editFolderId, setEditFolderId] = useState<string>('');
+
+  const [showFolderModal, setShowFolderModal] = useState(false);
+  const [folderName, setFolderName] = useState('');
+
+  useEffect(() => {
+    if (user) {
+      refreshLibrary();
+    }
+  }, [user, refreshLibrary]);
+
+  // Filter & Sort items
   const filteredItems = useMemo(() => {
-    return libraryItems.filter((item) => {
+    const base = libraryItems.filter((item) => {
       const matchesCategory =
         selectedCategory === 'ALL' || item.contentType === selectedCategory;
+      const matchesFolder =
+        selectedFolderId === 'ALL' ||
+        (selectedFolderId === 'UNFILED' ? !item.folderId : item.folderId === selectedFolderId);
+      const q = searchQuery.toLowerCase();
       const matchesSearch =
-        item.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        item.previewText.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        item.content.toLowerCase().includes(searchQuery.toLowerCase());
-      return matchesCategory && matchesSearch;
+        !q ||
+        item.title.toLowerCase().includes(q) ||
+        item.previewText.toLowerCase().includes(q) ||
+        item.content.toLowerCase().includes(q);
+      return matchesCategory && matchesFolder && matchesSearch;
     });
-  }, [libraryItems, selectedCategory, searchQuery]);
+
+    return [...base].sort((a, b) => {
+      if (sortBy === 'title') return a.title.localeCompare(b.title);
+      const ta = new Date(a.createdAt).getTime() || 0;
+      const tb = new Date(b.createdAt).getTime() || 0;
+      return sortBy === 'oldest' ? ta - tb : tb - ta;
+    });
+  }, [libraryItems, selectedCategory, selectedFolderId, searchQuery, sortBy]);
 
   const counts = useMemo<Record<string, number>>(() => {
     return {
@@ -57,13 +110,73 @@ export const LibraryPage: React.FC = () => {
     setTimeout(() => setCopiedId(null), 2000);
   };
 
-  const confirmDelete = () => {
-    if (deletingId) {
-      deleteFromLibrary(deletingId);
-      if (viewingItem?.id === deletingId) {
+  const confirmDelete = async () => {
+    if (!deletingItem) return;
+    const ok = await deleteFromLibrary(deletingItem.id);
+    if (ok) {
+      if (viewingItem?.id === deletingItem.id) {
         setViewingItem(null);
       }
-      setDeletingId(null);
+      setDeletingItem(null);
+    }
+  };
+
+  const handleCreateItem = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newTitle.trim() || !newContent.trim()) return;
+    setIsSubmitting(true);
+    const ok = await saveToLibrary({
+      title: newTitle.trim(),
+      contentType: newType,
+      content: newContent.trim(),
+      previewText: newContent.trim().slice(0, 160),
+      folderId: newFolderId || null,
+      tags: [newType]
+    });
+    setIsSubmitting(false);
+    if (ok) {
+      setNewTitle('');
+      setNewContent('');
+      setNewFolderId('');
+      setShowCreateModal(false);
+    }
+  };
+
+  const openEditModal = (item: SavedLibraryItem) => {
+    setEditingItem(item);
+    setEditTitle(item.title);
+    setEditContent(item.content);
+    setEditFolderId(item.folderId || '');
+  };
+
+  const handleEditItem = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingItem || !editTitle.trim()) return;
+    setIsSubmitting(true);
+    const isProtectedStruct = editingItem.contentType === 'CHART' || editingItem.contentType === 'OFFICE';
+    const ok = await updateLibraryItem(editingItem.id, {
+      title: editTitle.trim(),
+      ...(isProtectedStruct ? {} : {
+        content: editContent,
+        previewText: editContent.slice(0, 160)
+      }),
+      folderId: editFolderId || null
+    });
+    setIsSubmitting(false);
+    if (ok) {
+      setEditingItem(null);
+    }
+  };
+
+  const handleCreateFolder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!folderName.trim()) return;
+    setIsSubmitting(true);
+    const created = await createLibraryFolder(folderName.trim());
+    setIsSubmitting(false);
+    if (created) {
+      setFolderName('');
+      setShowFolderModal(false);
     }
   };
 
@@ -75,12 +188,80 @@ export const LibraryPage: React.FC = () => {
 
   return (
     <div className="library-page">
-      <div className="library-header-area">
-        <h1 className="library-title">My Saved Library</h1>
-        <p className="library-desc">
-          Your personal repository of curated AI conversations, research summaries, and generated marketing drafts.
-        </p>
+      <div className="library-header-area" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '12px' }}>
+        <div>
+          <h1 className="library-title">My Saved Library</h1>
+          <p className="library-desc">
+            Your personal repository of curated AI conversations, research summaries, charts, and saved drafts.
+          </p>
+        </div>
+        {user && (
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              onClick={() => setShowFolderModal(true)}
+            >
+              <FolderPlus size={14} />
+              <span>New Folder</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => setShowCreateModal(true)}
+            >
+              <Plus size={14} />
+              <span>New Note</span>
+            </button>
+          </div>
+        )}
       </div>
+
+      {/* Folder & Sort Bar */}
+      {user && (
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '14px' }}>
+          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
+            <button
+              type="button"
+              className={`filter-pill ${selectedFolderId === 'ALL' ? 'active' : ''}`}
+              onClick={() => setSelectedFolderId('ALL')}
+            >
+              <Folder size={13} />
+              <span>All Folders</span>
+            </button>
+            <button
+              type="button"
+              className={`filter-pill ${selectedFolderId === 'UNFILED' ? 'active' : ''}`}
+              onClick={() => setSelectedFolderId('UNFILED')}
+            >
+              <span>Unfiled</span>
+            </button>
+            {libraryFolders.map((fld) => (
+              <button
+                key={fld.id}
+                type="button"
+                className={`filter-pill ${selectedFolderId === fld.id ? 'active' : ''}`}
+                onClick={() => setSelectedFolderId(fld.id)}
+              >
+                <Folder size={13} color={fld.color || '#6E56CF'} />
+                <span>{fld.name}</span>
+              </button>
+            ))}
+          </div>
+
+          <select
+            className="input-field"
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as 'newest' | 'oldest' | 'title')}
+            style={{ width: 'auto', minWidth: '150px', height: '34px', fontSize: '12.5px' }}
+            aria-label="Sort library items"
+          >
+            <option value="newest">Sort: Newest First</option>
+            <option value="oldest">Sort: Oldest First</option>
+            <option value="title">Sort: Title (A-Z)</option>
+          </select>
+        </div>
+      )}
 
       {/* Toolbar: Search & Category Filters */}
       <div className="library-toolbar">
@@ -133,8 +314,43 @@ export const LibraryPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Grid of Saved Cards or Rich Empty States */}
-      {filteredItems.length === 0 ? (
+      {/* Grid of Saved Cards or Loading/Error/Empty States */}
+      {!user ? (
+        <div
+          style={{
+            textAlign: 'center',
+            padding: '56px 24px',
+            backgroundColor: '#FFFFFF',
+            borderRadius: '16px',
+            border: '1px solid #E8ECF5'
+          }}
+        >
+          <Bookmark size={32} color="#6E56CF" style={{ margin: '0 auto 12px' }} />
+          <h3 style={{ fontSize: '18px', fontWeight: '800', color: '#111625', marginBottom: '8px' }}>
+            Sign in to access your Saved Library
+          </h3>
+          <p style={{ fontSize: '13.5px', color: '#5F6B85', maxWidth: '420px', margin: '0 auto 20px' }}>
+            Your saved notes, folders, and EgoLytics charts are securely persisted per user account.
+          </p>
+          <NavLink to="/login" className="btn btn-primary btn-sm">
+            Sign In
+          </NavLink>
+        </div>
+      ) : isLibraryLoading && libraryItems.length === 0 ? (
+        <div style={{ textAlign: 'center', padding: '56px 24px', backgroundColor: '#FFFFFF', borderRadius: '16px', border: '1px solid #E8ECF5' }}>
+          <p style={{ fontSize: '14px', color: '#5F6B85', fontWeight: 600 }}>Loading your library from database...</p>
+        </div>
+      ) : libraryError ? (
+        <div style={{ textAlign: 'center', padding: '56px 24px', backgroundColor: '#FFFFFF', borderRadius: '16px', border: '1px solid #FECACA' }}>
+          <AlertTriangle size={28} color="#EF4444" style={{ margin: '0 auto 12px' }} />
+          <h3 style={{ fontSize: '17px', fontWeight: '700', color: '#111625', marginBottom: '6px' }}>Failed to load library</h3>
+          <p style={{ fontSize: '13.5px', color: '#5F6B85', marginBottom: '16px' }}>{libraryError}</p>
+          <button type="button" className="btn btn-primary btn-sm" onClick={refreshLibrary}>
+            <RefreshCw size={14} />
+            <span>Retry</span>
+          </button>
+        </div>
+      ) : filteredItems.length === 0 ? (
         <div
           style={{
             textAlign: 'center',
@@ -300,7 +516,16 @@ export const LibraryPage: React.FC = () => {
 
                   <button
                     className="btn btn-ghost btn-sm"
-                    onClick={() => setDeletingId(item.id)}
+                    onClick={() => openEditModal(item)}
+                    title="Rename or move to folder"
+                    style={{ padding: '6px' }}
+                  >
+                    <Pencil size={14} />
+                  </button>
+
+                  <button
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => setDeletingItem(item)}
                     title="Delete item"
                     style={{ padding: '6px', color: 'var(--color-error)' }}
                   >
@@ -343,7 +568,7 @@ export const LibraryPage: React.FC = () => {
               <div className="modal-body-text">{viewingItem.content}</div>
 
               {/* Verified Sources display if present */}
-              {viewingItem.sourceMetadata && viewingItem.sourceMetadata.length > 0 && (
+              {Array.isArray(viewingItem.sourceMetadata) && viewingItem.sourceMetadata.length > 0 && (
                 <div className="modal-sources-box">
                   <h4 style={{ fontSize: '13px', fontWeight: '600', marginBottom: '8px' }}>
                     Referenced Verified Sources ({viewingItem.sourceMetadata.length})
@@ -408,11 +633,11 @@ export const LibraryPage: React.FC = () => {
       )}
 
       {/* Delete Confirmation Modal */}
-      {deletingId && (
-        <div className="modal-backdrop" onClick={() => setDeletingId(null)}>
+      {deletingItem && (
+        <div className="modal-backdrop" onClick={() => setDeletingItem(null)}>
           <div
             className="modal-container"
-            style={{ maxWidth: '420px', padding: '24px' }}
+            style={{ maxWidth: '440px', padding: '24px' }}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center gap-3" style={{ marginBottom: '14px' }}>
@@ -433,14 +658,20 @@ export const LibraryPage: React.FC = () => {
               <h3 style={{ fontSize: '17px', fontWeight: '700' }}>Confirm Deletion</h3>
             </div>
 
-            <p style={{ fontSize: '13.5px', color: 'var(--color-text-secondary)', marginBottom: '24px' }}>
-              Are you sure you want to permanently delete this item from your library? This action cannot be undone.
+            <p style={{ fontSize: '13.5px', color: 'var(--color-text-secondary)', marginBottom: '16px' }}>
+              Are you sure you want to permanently delete <strong>{deletingItem.title}</strong>? This action cannot be undone.
             </p>
+
+            {(deletingItem.contentType === 'CHART' || deletingItem.contentType === 'OFFICE') && (
+              <div style={{ padding: '10px 12px', background: '#FEF3C7', borderRadius: '8px', fontSize: '12.5px', color: '#92400E', marginBottom: '18px' }}>
+                <strong>Warning:</strong> This is a saved <strong>{deletingItem.contentType}</strong> asset. Deleting it will permanently remove it from your {deletingItem.contentType === 'CHART' ? 'EgoLytics BFOV Charts' : 'Office Documents'} workspace.
+              </div>
+            )}
 
             <div className="flex justify-end gap-2">
               <button
                 className="btn btn-secondary btn-sm"
-                onClick={() => setDeletingId(null)}
+                onClick={() => setDeletingItem(null)}
               >
                 Cancel
               </button>
@@ -451,6 +682,103 @@ export const LibraryPage: React.FC = () => {
                 Delete Item
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Create Note Modal */}
+      {showCreateModal && (
+        <div className="modal-backdrop" onClick={() => setShowCreateModal(false)}>
+          <div className="modal-container" style={{ maxWidth: '520px', padding: '24px' }} onClick={(e) => e.stopPropagation()}>
+            <h3 style={{ fontSize: '17px', fontWeight: '700', marginBottom: '14px' }}>Save New Library Item</h3>
+            <form onSubmit={handleCreateItem}>
+              <div className="form-group">
+                <label className="form-label">Title</label>
+                <input type="text" className="input-field" value={newTitle} onChange={(e) => setNewTitle(e.target.value)} required />
+              </div>
+              <div className="grid" style={{ gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                <div className="form-group">
+                  <label className="form-label">Category</label>
+                  <select className="input-field" value={newType} onChange={(e) => setNewType(e.target.value as 'TEXT' | 'RESEARCH' | 'MARKETING')}>
+                    <option value="TEXT">TEXT</option>
+                    <option value="RESEARCH">RESEARCH</option>
+                    <option value="MARKETING">MARKETING</option>
+                  </select>
+                </div>
+                <div className="form-group">
+                  <label className="form-label">Folder (Optional)</label>
+                  <select className="input-field" value={newFolderId} onChange={(e) => setNewFolderId(e.target.value)}>
+                    <option value="">Unfiled</option>
+                    {libraryFolders.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+                  </select>
+                </div>
+              </div>
+              <div className="form-group">
+                <label className="form-label">Content</label>
+                <textarea className="input-field" rows={5} value={newContent} onChange={(e) => setNewContent(e.target.value)} required />
+              </div>
+              <div className="flex justify-end gap-2">
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowCreateModal(false)}>Cancel</button>
+                <button type="submit" className="btn btn-primary btn-sm" disabled={isSubmitting}>
+                  {isSubmitting ? 'Saving...' : 'Save Item'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Rename / Edit / Move Modal */}
+      {editingItem && (
+        <div className="modal-backdrop" onClick={() => setEditingItem(null)}>
+          <div className="modal-container" style={{ maxWidth: '520px', padding: '24px' }} onClick={(e) => e.stopPropagation()}>
+            <h3 style={{ fontSize: '17px', fontWeight: '700', marginBottom: '14px' }}>Edit Library Item</h3>
+            <form onSubmit={handleEditItem}>
+              <div className="form-group">
+                <label className="form-label">Title</label>
+                <input type="text" className="input-field" value={editTitle} onChange={(e) => setEditTitle(e.target.value)} required />
+              </div>
+              <div className="form-group">
+                <label className="form-label">Folder</label>
+                <select className="input-field" value={editFolderId} onChange={(e) => setEditFolderId(e.target.value)}>
+                  <option value="">Unfiled</option>
+                  {libraryFolders.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+                </select>
+              </div>
+              {editingItem.contentType !== 'CHART' && editingItem.contentType !== 'OFFICE' && (
+                <div className="form-group">
+                  <label className="form-label">Content</label>
+                  <textarea className="input-field" rows={5} value={editContent} onChange={(e) => setEditContent(e.target.value)} />
+                </div>
+              )}
+              <div className="flex justify-end gap-2">
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setEditingItem(null)}>Cancel</button>
+                <button type="submit" className="btn btn-primary btn-sm" disabled={isSubmitting}>
+                  {isSubmitting ? 'Updating...' : 'Save Changes'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Create Folder Modal */}
+      {showFolderModal && (
+        <div className="modal-backdrop" onClick={() => setShowFolderModal(false)}>
+          <div className="modal-container" style={{ maxWidth: '400px', padding: '24px' }} onClick={(e) => e.stopPropagation()}>
+            <h3 style={{ fontSize: '17px', fontWeight: '700', marginBottom: '14px' }}>Create Library Folder</h3>
+            <form onSubmit={handleCreateFolder}>
+              <div className="form-group">
+                <label className="form-label">Folder Name</label>
+                <input type="text" className="input-field" value={folderName} onChange={(e) => setFolderName(e.target.value)} placeholder="e.g. Q4 Research" required />
+              </div>
+              <div className="flex justify-end gap-2">
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowFolderModal(false)}>Cancel</button>
+                <button type="submit" className="btn btn-primary btn-sm" disabled={isSubmitting}>
+                  {isSubmitting ? 'Creating...' : 'Create Folder'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

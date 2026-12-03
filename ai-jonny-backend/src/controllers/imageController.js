@@ -5,6 +5,7 @@ import { generateComfyUIImage, checkComfyUIHealth } from '../services/image/comf
 import { enqueueImageJob, inMemoryImageQueue, getOrCreateImageQueue } from '../services/queue/imageQueue.js';
 import { MessageService } from '../services/messageService.js';
 import { ConversationService } from '../services/conversationService.js';
+import { getPool } from '../db/pool.js';
 import { config } from '../config/index.js';
 
 export const ImageController = {
@@ -46,7 +47,10 @@ export const ImageController = {
       }
 
       const trimmedPrompt = prompt.trim();
-      const userId = req.user?.id || 'default_user';
+      const userId = req.user?.id;
+      if (!userId) {
+        return res.status(401).json({ success: false, error: 'Authentication required.' });
+      }
 
       // 1. Verify ComfyUI server is reachable before queuing
       const health = await checkComfyUIHealth();
@@ -68,11 +72,49 @@ export const ImageController = {
         cfg: cfg ? parseFloat(cfg) : 7.0
       });
 
-      // 3. Persist to Conversation if conversationId is provided
+      // 3. Persist server-trusted ownership metadata (.meta.json sidecar + library_items)
+      try {
+        const uploadsDir = path.resolve(config.upload?.dir || 'uploads', 'generated');
+        const safeName = path.basename(result.filename);
+        const sidecarPath = path.join(uploadsDir, `${safeName}.meta.json`);
+        fs.writeFileSync(
+          sidecarPath,
+          JSON.stringify({ userId, promptId: result.promptId, filename: safeName, createdAt: new Date().toISOString() })
+        );
+      } catch (metaErr) {
+        console.warn('[ImageController] Could not write image sidecar metadata:', metaErr.message);
+      }
+      try {
+        const pool = getPool();
+        const libId = `img_${crypto.randomUUID().slice(0, 12)}`;
+        const meta = JSON.stringify({
+          filename: result.filename,
+          prompt: trimmedPrompt,
+          promptId: result.promptId,
+          sizeBytes: result.sizeBytes
+        });
+        await pool.query(
+          `INSERT INTO library_items (id, user_id, title, content_type, content, preview_text, source_metadata, tags)
+           VALUES (?, ?, ?, 'IMAGE', ?, ?, ?, ?)`,
+          [
+            libId,
+            userId,
+            trimmedPrompt.slice(0, 80),
+            result.relativeUrl,
+            trimmedPrompt.slice(0, 140),
+            meta,
+            JSON.stringify(['generated-image', 'comfyui'])
+          ]
+        );
+      } catch (libErr) {
+        console.warn('[ImageController] Could not persist image ownership to library_items:', libErr.message);
+      }
+
+      // 4. Persist to Conversation if conversationId is provided
       let savedMessage = null;
       if (conversationId) {
         try {
-          const conversation = await ConversationService.getConversation(conversationId);
+          const conversation = await ConversationService.getConversationById(conversationId, userId);
           if (conversation) {
             // Save Assistant Message containing the generated image
             savedMessage = await MessageService.saveAssistantMessage({
@@ -115,15 +157,40 @@ export const ImageController = {
       const { filename } = req.params;
       // Prevent path traversal
       const safeFilename = path.basename(filename);
+      const userId = req.user?.id;
+      const isAdmin = req.user?.role === 'ADMIN' || req.user?.role === 'SUPER_ADMIN';
+
       const uploadsDir = path.resolve(config.upload?.dir || 'uploads', 'generated');
       const filePath = path.join(uploadsDir, safeFilename);
+      const sidecarPath = path.join(uploadsDir, `${safeFilename}.meta.json`);
 
       if (!fs.existsSync(filePath)) {
         return res.status(404).json({ success: false, error: 'Generated image not found.' });
       }
 
+      if (fs.existsSync(sidecarPath)) {
+        const sidecar = JSON.parse(fs.readFileSync(sidecarPath, 'utf8'));
+        if (!isAdmin && sidecar.userId !== userId) {
+          return res.status(404).json({ success: false, error: 'Generated image not found.' });
+        }
+      } else {
+        const pool = getPool();
+        const [rows] = await pool.query(
+          `SELECT user_id FROM library_items
+           WHERE content_type = 'IMAGE'
+             AND JSON_UNQUOTE(JSON_EXTRACT(source_metadata, '$.filename')) = ?
+           ORDER BY created_at ASC
+           LIMIT 1`,
+          [safeFilename]
+        );
+
+        if (rows.length === 0 || (!isAdmin && rows[0].user_id !== userId)) {
+          return res.status(404).json({ success: false, error: 'Generated image not found.' });
+        }
+      }
+
       res.setHeader('Content-Type', 'image/png');
-      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      res.setHeader('Cache-Control', 'private, max-age=3600');
       return res.sendFile(filePath);
     } catch (err) {
       return res.status(500).json({ success: false, error: err.message });
