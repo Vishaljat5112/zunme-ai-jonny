@@ -42,7 +42,6 @@ export const apiRouter = Router();
 
 // Public / Health & Models
 apiRouter.get('/health', HealthController.check);
-apiRouter.get('/health/benchmark', HealthController.benchmark);
 apiRouter.get('/models', ModelController.listModels);
 apiRouter.get('/images/health', ImageController.health);
 apiRouter.get('/images/file/:filename', ImageController.serveFile);
@@ -67,7 +66,8 @@ apiRouter.get('/auth/superadmin-check', requireRole('SUPER_ADMIN'), (req, res) =
 });
 
 // Admin & Platform Governance (Real Dynamic DB Metrics, Users, Audit Logs)
-apiRouter.get('/admin/metrics', AdminController.getMetrics);
+apiRouter.get('/health/benchmark', requireRole('ADMIN', 'SUPER_ADMIN'), HealthController.benchmark);
+apiRouter.get('/admin/metrics', requireRole('ADMIN', 'SUPER_ADMIN'), AdminController.getMetrics);
 apiRouter.get('/admin/users', requireRole('ADMIN', 'SUPER_ADMIN'), AdminController.getUsers);
 apiRouter.patch('/admin/users/:id', requireRole('ADMIN', 'SUPER_ADMIN'), AdminController.updateUserStatus);
 apiRouter.get('/admin/audit-logs', requireRole('ADMIN', 'SUPER_ADMIN'), AdminController.getAuditLogs);
@@ -83,14 +83,14 @@ apiRouter.get('/admin/crm/settings', requireRole('ADMIN', 'SUPER_ADMIN'), CrmCon
 apiRouter.patch('/admin/crm/settings', requireRole('ADMIN', 'SUPER_ADMIN'), CrmController.updateSettings);
 
 // Real-Time Dynamic Notification System
-apiRouter.get('/notifications', NotificationController.list);
-apiRouter.post('/notifications', NotificationController.create);
-apiRouter.patch('/notifications/:id/read', NotificationController.markRead);
-apiRouter.post('/notifications/mark-all-read', NotificationController.markAllRead);
-apiRouter.delete('/notifications/:id', NotificationController.delete);
-apiRouter.delete('/notifications/clear-all', NotificationController.clearAll);
+apiRouter.get('/notifications', requireAuth, NotificationController.list);
+apiRouter.post('/notifications', requireAuth, NotificationController.create);
+apiRouter.patch('/notifications/:id/read', requireAuth, NotificationController.markRead);
+apiRouter.post('/notifications/mark-all-read', requireAuth, NotificationController.markAllRead);
+apiRouter.delete('/notifications/:id', requireAuth, NotificationController.delete);
+apiRouter.delete('/notifications/clear-all', requireAuth, NotificationController.clearAll);
 
-// Conversations
+// Conversations (Guest-allowed with isolated server-issued guest session)
 apiRouter.get('/conversations', ConversationController.list);
 apiRouter.post('/conversations', ConversationController.create);
 apiRouter.get('/conversations/:id', ConversationController.get);
@@ -99,71 +99,71 @@ apiRouter.put('/conversations/:id', ConversationController.rename);
 apiRouter.delete('/conversations/:id', ConversationController.delete);
 apiRouter.delete('/conversations/:id/messages', ConversationController.clearMessages);
 
-// Messages
+// Messages (Guest-allowed with isolated server-issued guest session)
 apiRouter.get('/conversations/:conversationId/messages', MessageController.listMessages);
 apiRouter.post('/conversations/:conversationId/messages', MessageController.sendMessage);
 apiRouter.post('/conversations/:conversationId/regenerate', MessageController.regenerateMessage);
 
-// Attachments
-apiRouter.post('/attachments/upload', upload.array('files', 5), AttachmentController.uploadFiles);
-apiRouter.get('/attachments/:id/file', AttachmentController.getFile);
-apiRouter.delete('/attachments/:id', AttachmentController.deleteAttachment);
+// Attachments (Strictly Authenticated)
+apiRouter.post('/attachments/upload', requireAuth, upload.array('files', 5), AttachmentController.uploadFiles);
+apiRouter.get('/attachments/:id/file', requireAuth, AttachmentController.getFile);
+apiRouter.delete('/attachments/:id', requireAuth, AttachmentController.deleteAttachment);
 
-// Search & Search History
+// Search (Public/Guest) & Search History (Strictly Authenticated)
 apiRouter.get('/search', SearchController.search);
-apiRouter.get('/search/history', SearchController.getHistory);
-apiRouter.delete('/search/history', SearchController.clearHistory);
-apiRouter.delete('/search/history/:id', SearchController.deleteHistoryItem);
+apiRouter.get('/search/history', requireAuth, SearchController.getHistory);
+apiRouter.delete('/search/history', requireAuth, SearchController.clearHistory);
+apiRouter.delete('/search/history/:id', requireAuth, SearchController.deleteHistoryItem);
 
-// Conversational User Memory
-apiRouter.get('/memory', MemoryController.getMemories);
-apiRouter.post('/memory', MemoryController.saveMemory);
-apiRouter.delete('/memory/:id', MemoryController.deleteMemory);
+// Conversational User Memory (Strictly Authenticated)
+apiRouter.get('/memory', requireAuth, MemoryController.getMemories);
+apiRouter.post('/memory', requireAuth, MemoryController.saveMemory);
+apiRouter.delete('/memory/:id', requireAuth, MemoryController.deleteMemory);
 
 // Feedback
 apiRouter.post('/feedback', FeedbackController.submit);
 
-// Universal AI Gateway (Products, Tools, Concurrency Queue)
-apiRouter.get('/gateway/products', GatewayController.listProducts);
-apiRouter.post('/gateway/register-product', GatewayController.registerProduct);
-apiRouter.get('/gateway/tools', GatewayController.listTools);
-apiRouter.post('/gateway/tools/execute', GatewayController.executeTool);
-apiRouter.post('/gateway/tools/approve', GatewayController.approveTool);
-apiRouter.get('/gateway/queue/status', GatewayController.getQueueMetrics);
+// Universal AI Gateway (Strictly Authenticated)
+apiRouter.get('/gateway/products', requireAuth, GatewayController.listProducts);
+apiRouter.post('/gateway/register-product', requireAuth, GatewayController.registerProduct);
+apiRouter.get('/gateway/tools', requireAuth, GatewayController.listTools);
+apiRouter.post('/gateway/tools/execute', requireAuth, GatewayController.executeTool);
+apiRouter.post('/gateway/tools/approve', requireAuth, GatewayController.approveTool);
+apiRouter.get('/gateway/queue/status', requireAuth, GatewayController.getQueueMetrics);
 
 // Multimodal Vision & Image Analysis Endpoint
-apiRouter.post('/ai/image/analyze', upload.single('image'), VisionController.analyzeImage);
+apiRouter.post('/ai/image/analyze', requireAuth, upload.single('image'), VisionController.analyzeImage);
 
-// Universal AI Generation (Tools, Content Studio, Code Studio, SEO, Agents, Spreadsheets)
+// Universal AI Generation (Guest-allowed for demo studios/charts; module checks enforced inside)
 apiRouter.post('/ai/generate', AiGenerateController.generate);
 
 // SEO Crawler & Real-time Site Audits
-apiRouter.post('/seo/crawl', SeoCrawlerController.crawlUrl);
+apiRouter.post('/seo/crawl', requireAuth, SeoCrawlerController.crawlUrl);
 
 // ComfyUI & Stable Diffusion 1.5 Image Generation
-apiRouter.post('/images/generate', ImageController.generateImage);
+apiRouter.post('/images/generate', requireAuth, ImageController.generateImage);
 
 // Team Training & Knowledge Management Platform (Step 9)
-apiRouter.get('/knowledge/softwares', KnowledgeController.listSoftwares);
-apiRouter.get('/knowledge/documents', KnowledgeController.listDocuments);
-apiRouter.post('/knowledge/documents', KnowledgeController.uploadDocument);
-apiRouter.delete('/knowledge/documents/:id', KnowledgeController.deleteDocument);
-apiRouter.post('/knowledge/index', KnowledgeController.indexSoftware);
-apiRouter.post('/knowledge/test', KnowledgeController.testKnowledge);
-apiRouter.post('/knowledge/publish', KnowledgeController.publishVersion);
-apiRouter.post('/knowledge/rollback', KnowledgeController.rollbackVersion);
-apiRouter.get('/knowledge/versions', KnowledgeController.listVersions);
-apiRouter.get('/knowledge/audit-logs', KnowledgeController.listAuditLogs);
+apiRouter.get('/knowledge/softwares', requireAuth, KnowledgeController.listSoftwares);
+apiRouter.get('/knowledge/documents', requireAuth, KnowledgeController.listDocuments);
+apiRouter.post('/knowledge/documents', requireAuth, KnowledgeController.uploadDocument);
+apiRouter.delete('/knowledge/documents/:id', requireAuth, KnowledgeController.deleteDocument);
+apiRouter.post('/knowledge/index', requireAuth, KnowledgeController.indexSoftware);
+apiRouter.post('/knowledge/test', requireAuth, KnowledgeController.testKnowledge);
+apiRouter.post('/knowledge/publish', requireAuth, KnowledgeController.publishVersion);
+apiRouter.post('/knowledge/rollback', requireAuth, KnowledgeController.rollbackVersion);
+apiRouter.get('/knowledge/versions', requireAuth, KnowledgeController.listVersions);
+apiRouter.get('/knowledge/audit-logs', requireAuth, KnowledgeController.listAuditLogs);
 
 // Software Integration & Deployment Platform (Step 10)
-apiRouter.get('/integration/list', SoftwareIntegrationController.listIntegrations);
-apiRouter.get('/integration/:softwareId', SoftwareIntegrationController.getIntegration);
-apiRouter.patch('/integration/:softwareId', SoftwareIntegrationController.updateIntegration);
-apiRouter.post('/integration/:softwareId/keys', SoftwareIntegrationController.generateApiKey);
-apiRouter.post('/integration/:softwareId/test', SoftwareIntegrationController.testIntegration);
+apiRouter.get('/integration/list', requireAuth, SoftwareIntegrationController.listIntegrations);
+apiRouter.get('/integration/:softwareId', requireAuth, SoftwareIntegrationController.getIntegration);
+apiRouter.patch('/integration/:softwareId', requireAuth, SoftwareIntegrationController.updateIntegration);
+apiRouter.post('/integration/:softwareId/keys', requireAuth, SoftwareIntegrationController.generateApiKey);
+apiRouter.post('/integration/:softwareId/test', requireAuth, SoftwareIntegrationController.testIntegration);
 apiRouter.post('/integration/chat', SoftwareIdentityAuth.authenticateIntegration, SoftwareIntegrationController.chat);
 apiRouter.get('/integration/:softwareId/conversations', SoftwareIdentityAuth.authenticateIntegration, SoftwareIntegrationController.listConversations);
-apiRouter.get('/integration/:softwareId/audit', SoftwareIntegrationController.listAuditLogs);
+apiRouter.get('/integration/:softwareId/audit', requireAuth, SoftwareIntegrationController.listAuditLogs);
 
 // ============================================================================
 // FULL-PLATFORM SUITE ENDPOINTS (Modules 1 - 14)
@@ -172,58 +172,58 @@ apiRouter.get('/integration/:softwareId/audit', SoftwareIntegrationController.li
 // 1. Global Platform Settings (Admin & Super Admin)
 apiRouter.get('/admin/settings', requireRole('ADMIN', 'SUPER_ADMIN'), SettingsController.getSettings);
 apiRouter.patch('/admin/settings', requireRole('SUPER_ADMIN'), SettingsController.updateSettings);
-apiRouter.get('/admin/settings/:key', SettingsController.getSettingByKey);
+apiRouter.get('/admin/settings/:key', requireRole('ADMIN', 'SUPER_ADMIN'), SettingsController.getSettingByKey);
 
-// 2. Saved Library (MySQL Persistence)
+// 2. Saved Library (MySQL Persistence; list returns [] for guests, writes/getItem require auth)
 apiRouter.get('/library', LibraryController.listItems);
-apiRouter.get('/library/folders', LibraryController.listFolders);
-apiRouter.post('/library/folders', LibraryController.createFolder);
-apiRouter.get('/library/:id', LibraryController.getItem);
-apiRouter.post('/library', LibraryController.createItem);
-apiRouter.patch('/library/:id', LibraryController.updateItem);
-apiRouter.delete('/library/:id', LibraryController.deleteItem);
+apiRouter.get('/library/folders', requireAuth, LibraryController.listFolders);
+apiRouter.post('/library/folders', requireAuth, LibraryController.createFolder);
+apiRouter.get('/library/:id', requireAuth, LibraryController.getItem);
+apiRouter.post('/library', requireAuth, LibraryController.createItem);
+apiRouter.patch('/library/:id', requireAuth, LibraryController.updateItem);
+apiRouter.delete('/library/:id', requireAuth, LibraryController.deleteItem);
 
 // 3. Pricing Plans & Subscriptions
 apiRouter.get('/plans', PlanController.listPlans);
-apiRouter.get('/admin/plans', PlanController.listPlans);
+apiRouter.get('/admin/plans', requireRole('ADMIN', 'SUPER_ADMIN'), PlanController.listPlans);
 apiRouter.post('/admin/plans', requireRole('SUPER_ADMIN'), PlanController.createPlan);
 apiRouter.patch('/admin/plans/:id', requireRole('SUPER_ADMIN'), PlanController.updatePlan);
 apiRouter.delete('/admin/plans/:id', requireRole('SUPER_ADMIN'), PlanController.deletePlan);
-apiRouter.get('/subscriptions/me', PlanController.getMySubscription);
+apiRouter.get('/subscriptions/me', requireAuth, PlanController.getMySubscription);
 apiRouter.post('/admin/users/:id/assign-plan', requireRole('ADMIN', 'SUPER_ADMIN'), PlanController.assignPlan);
 
 // 4. User Usage & Quotas
-apiRouter.get('/usage/me', UsageController.getMyUsage);
-apiRouter.get('/usage/my', UsageController.getMyUsage);
-apiRouter.get('/usage/history', UsageController.getUsageHistory);
+apiRouter.get('/usage/me', requireAuth, UsageController.getMyUsage);
+apiRouter.get('/usage/my', requireAuth, UsageController.getMyUsage);
+apiRouter.get('/usage/history', requireAuth, UsageController.getUsageHistory);
 apiRouter.get('/admin/usage', requireRole('ADMIN', 'SUPER_ADMIN'), UsageController.adminGetUsage);
 
-// 5. AI Warehouse
+// 5. AI Warehouse (Catalog reads public; mutations & deployments require auth)
 apiRouter.get('/warehouse/categories', WarehouseController.listCategories);
 apiRouter.get('/warehouse/templates', WarehouseController.listTemplates);
 apiRouter.get('/warehouse/templates/:id', WarehouseController.getTemplate);
-apiRouter.post('/warehouse/templates', WarehouseController.createTemplate);
-apiRouter.patch('/warehouse/templates/:id', WarehouseController.updateTemplate);
+apiRouter.post('/warehouse/templates', requireAuth, WarehouseController.createTemplate);
+apiRouter.patch('/warehouse/templates/:id', requireAuth, WarehouseController.updateTemplate);
 apiRouter.delete('/warehouse/templates/:id', requireRole('ADMIN', 'SUPER_ADMIN'), WarehouseController.deleteTemplate);
-apiRouter.post('/warehouse/templates/:id/deploy', WarehouseController.deployTemplate);
-apiRouter.get('/warehouse/deployments', WarehouseController.listDeployments);
+apiRouter.post('/warehouse/templates/:id/deploy', requireAuth, WarehouseController.deployTemplate);
+apiRouter.get('/warehouse/deployments', requireAuth, WarehouseController.listDeployments);
 
 // 6. Creator Studio
-apiRouter.get('/creator/profile', CreatorController.getProfile);
-apiRouter.patch('/creator/profile', CreatorController.updateProfile);
-apiRouter.get('/creator/submissions', CreatorController.listSubmissions);
-apiRouter.post('/creator/submissions', CreatorController.createSubmission);
-apiRouter.get('/creator/earnings', CreatorController.getEarnings);
-apiRouter.get('/creator/payouts', CreatorController.listPayouts);
-apiRouter.post('/creator/payouts', CreatorController.requestPayout);
+apiRouter.get('/creator/profile', requireAuth, CreatorController.getProfile);
+apiRouter.patch('/creator/profile', requireAuth, CreatorController.updateProfile);
+apiRouter.get('/creator/submissions', requireAuth, CreatorController.listSubmissions);
+apiRouter.post('/creator/submissions', requireAuth, CreatorController.createSubmission);
+apiRouter.get('/creator/earnings', requireAuth, CreatorController.getEarnings);
+apiRouter.get('/creator/payouts', requireAuth, CreatorController.listPayouts);
+apiRouter.post('/creator/payouts', requireAuth, CreatorController.requestPayout);
 apiRouter.get('/admin/creator/submissions', requireRole('ADMIN', 'SUPER_ADMIN'), CreatorController.adminListSubmissions);
 apiRouter.patch('/admin/creator/submissions/:id/review', requireRole('ADMIN', 'SUPER_ADMIN'), CreatorController.adminReviewSubmission);
 
 // 7. Support & Moderation
-apiRouter.get('/support/tickets', SupportController.listUserTickets);
-apiRouter.post('/support/tickets', SupportController.createTicket);
-apiRouter.get('/support/tickets/:id', SupportController.getTicket);
-apiRouter.post('/support/tickets/:id/messages', SupportController.addMessage);
+apiRouter.get('/support/tickets', requireAuth, SupportController.listUserTickets);
+apiRouter.post('/support/tickets', requireAuth, SupportController.createTicket);
+apiRouter.get('/support/tickets/:id', requireAuth, SupportController.getTicket);
+apiRouter.post('/support/tickets/:id/messages', requireAuth, SupportController.addMessage);
 apiRouter.get('/admin/support/tickets', requireRole('ADMIN', 'SUPER_ADMIN'), SupportController.adminListTickets);
 apiRouter.patch('/admin/support/tickets/:id', requireRole('ADMIN', 'SUPER_ADMIN'), SupportController.adminUpdateTicket);
 
@@ -232,47 +232,47 @@ apiRouter.get('/admin/reports/overview', requireRole('ADMIN', 'SUPER_ADMIN'), Re
 apiRouter.get('/admin/reports/export', requireRole('ADMIN', 'SUPER_ADMIN'), ReportsController.exportCsv);
 
 // 9. SEO Marketing
-apiRouter.get('/seo/keywords', SeoController.listKeywords);
-apiRouter.post('/seo/keywords', SeoController.createKeyword);
-apiRouter.patch('/seo/keywords/:id', SeoController.updateKeyword);
-apiRouter.delete('/seo/keywords/:id', SeoController.deleteKeyword);
-apiRouter.get('/seo/projects', SeoController.listProjects);
-apiRouter.post('/seo/projects', SeoController.createProject);
+apiRouter.get('/seo/keywords', requireAuth, SeoController.listKeywords);
+apiRouter.post('/seo/keywords', requireAuth, SeoController.createKeyword);
+apiRouter.patch('/seo/keywords/:id', requireAuth, SeoController.updateKeyword);
+apiRouter.delete('/seo/keywords/:id', requireAuth, SeoController.deleteKeyword);
+apiRouter.get('/seo/projects', requireAuth, SeoController.listProjects);
+apiRouter.post('/seo/projects', requireAuth, SeoController.createProject);
 
 // 10. Ads Manager
-apiRouter.get('/ads/campaigns', AdsController.listCampaigns);
-apiRouter.post('/ads/campaigns', AdsController.createCampaign);
-apiRouter.get('/ads/campaigns/:id', AdsController.getCampaign);
-apiRouter.patch('/ads/campaigns/:id', AdsController.updateCampaign);
-apiRouter.delete('/ads/campaigns/:id', AdsController.deleteCampaign);
+apiRouter.get('/ads/campaigns', requireAuth, AdsController.listCampaigns);
+apiRouter.post('/ads/campaigns', requireAuth, AdsController.createCampaign);
+apiRouter.get('/ads/campaigns/:id', requireAuth, AdsController.getCampaign);
+apiRouter.patch('/ads/campaigns/:id', requireAuth, AdsController.updateCampaign);
+apiRouter.delete('/ads/campaigns/:id', requireAuth, AdsController.deleteCampaign);
 
 // 11. Social Scheduler
-apiRouter.get('/social/accounts', SocialController.listAccounts);
-apiRouter.post('/social/accounts/connect', SocialController.connectAccount);
-apiRouter.delete('/social/accounts/:id', SocialController.disconnectAccount);
-apiRouter.get('/social/posts', SocialController.listPosts);
-apiRouter.post('/social/posts', SocialController.createPost);
-apiRouter.patch('/social/posts/:id', SocialController.updatePost);
-apiRouter.delete('/social/posts/:id', SocialController.deletePost);
-apiRouter.get('/social/calendar', SocialController.getCalendar);
+apiRouter.get('/social/accounts', requireAuth, SocialController.listAccounts);
+apiRouter.post('/social/accounts/connect', requireAuth, SocialController.connectAccount);
+apiRouter.delete('/social/accounts/:id', requireAuth, SocialController.disconnectAccount);
+apiRouter.get('/social/posts', requireAuth, SocialController.listPosts);
+apiRouter.post('/social/posts', requireAuth, SocialController.createPost);
+apiRouter.patch('/social/posts/:id', requireAuth, SocialController.updatePost);
+apiRouter.delete('/social/posts/:id', requireAuth, SocialController.deletePost);
+apiRouter.get('/social/calendar', requireAuth, SocialController.getCalendar);
 
-// 12. Zunme Store
+// 12. Zunme Store (Catalog public; orders require auth)
 apiRouter.get('/store/products', StoreController.listProducts);
 apiRouter.get('/store/categories', StoreController.listCategories);
-apiRouter.post('/store/orders', StoreController.createOrder);
-apiRouter.post('/store/orders/:id/confirm-payment', StoreController.confirmPayment);
-apiRouter.get('/store/orders', StoreController.listOrders);
+apiRouter.post('/store/orders', requireAuth, StoreController.createOrder);
+apiRouter.post('/store/orders/:id/confirm-payment', requireAuth, StoreController.confirmPayment);
+apiRouter.get('/store/orders', requireAuth, StoreController.listOrders);
 
 // 12b. Merchant Zone
-apiRouter.get('/merchant/profile', MerchantController.getProfile);
-apiRouter.patch('/merchant/profile', MerchantController.updateProfile);
-apiRouter.get('/merchant/transactions', MerchantController.listTransactions);
+apiRouter.get('/merchant/profile', requireAuth, MerchantController.getProfile);
+apiRouter.patch('/merchant/profile', requireAuth, MerchantController.updateProfile);
+apiRouter.get('/merchant/transactions', requireAuth, MerchantController.listTransactions);
 
 // 13. zBox Webmail
-apiRouter.get('/mail/accounts', MailController.listAccounts);
-apiRouter.get('/mail/folders', MailController.listFolders);
-apiRouter.get('/mail/inbox', MailController.listMessages);
-apiRouter.post('/mail/send', MailController.sendMessage);
+apiRouter.get('/mail/accounts', requireAuth, MailController.listAccounts);
+apiRouter.get('/mail/folders', requireAuth, MailController.listFolders);
+apiRouter.get('/mail/inbox', requireAuth, MailController.listMessages);
+apiRouter.post('/mail/send', requireAuth, MailController.sendMessage);
 
 // 14. CRM nErgy Enterprise Bridge (Authenticated, Multi-Tenant Isolated, Governed)
 apiRouter.get('/crm/metrics', requireAuth, CrmController.checkModuleEnabled, CrmController.getMetrics);

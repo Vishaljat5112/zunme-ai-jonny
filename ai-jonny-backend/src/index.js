@@ -6,6 +6,10 @@ import { initializeQueueServices, closeAllQueueServices } from './services/queue
 
 async function bootstrap() {
   try {
+    if (!config.auth.jwtSecret || config.auth.jwtSecret.length < 32) {
+      throw new Error('FATAL: JWT_SECRET environment variable must be configured (minimum 32 characters).');
+    }
+
     console.log('[Startup] Running database migrations...');
     await runMigrations();
 

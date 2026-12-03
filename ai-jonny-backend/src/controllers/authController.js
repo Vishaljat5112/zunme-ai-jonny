@@ -1,5 +1,6 @@
 import { AuthService } from '../services/authService.js';
 import { getPool } from '../db/pool.js';
+import { config } from '../config/index.js';
 
 export class AuthController {
   /**
@@ -68,11 +69,7 @@ export class AuthController {
         });
       }
 
-      const role = (user.plan_badge === 'Super Admin' || user.email === 'superadmin@zunme.ai')
-        ? 'SUPER_ADMIN'
-        : (user.plan_badge === 'Admin' || user.email === 'admin@zunme.ai')
-          ? 'ADMIN'
-          : 'USER';
+      const role = AuthService.normalizeRole(user.role);
 
       return res.json({
         success: true,
@@ -95,50 +92,67 @@ export class AuthController {
 
   /**
    * POST /api/auth/persona-login
-   * Authenticates predefined personas securely without exposing passwords in client code.
+   * Authenticates predefined client-demo personas via server-controlled mappings.
+   * Disabled in real production or when ENABLE_DEMO_PERSONA_LOGIN is not 'true'.
    */
   static async personaLogin(req, res) {
     try {
-      const { persona, role } = req.body;
-      const target = (persona || role || '').toString().toLowerCase();
+      const currentEnv = (process.env.NODE_ENV || config.env || 'development').toLowerCase();
+      const demoFlag = process.env.ENABLE_DEMO_PERSONA_LOGIN !== undefined
+        ? process.env.ENABLE_DEMO_PERSONA_LOGIN === 'true'
+        : Boolean(config.auth?.enableDemoPersonaLogin);
 
-      const personaEmailMap = {
-        super_admin: 'superadmin@zunme.ai',
-        'super admin': 'superadmin@zunme.ai',
-        'super admin governance': 'superadmin@zunme.ai',
-        admin: 'admin@zunme.ai',
-        'admin operations hub': 'admin@zunme.ai',
-        user: 'alex.creator@zunme.ai',
-        'user ai workspace': 'alex.creator@zunme.ai',
-        creator: 'alex.creator@zunme.ai',
-        ads: 'ads@zunme.ai',
-        'zunme ads platform': 'ads@zunme.ai',
-        social: 'social@zunme.ai',
-        'social & content scheduler': 'social@zunme.ai',
-        business: 'business@zunme.ai',
-        'business & crm hub': 'business@zunme.ai'
+      if (currentEnv === 'production' || !demoFlag) {
+        return res.status(403).json({
+          success: false,
+          error: 'One-click demo persona login is disabled in this environment. Please sign in with email and password.'
+        });
+      }
+
+      const { persona, role } = req.body || {};
+      const target = (persona || role || '').toString().trim().toLowerCase();
+
+      // Strictly server-controlled persona -> account + role mapping (never trust client role/email/id)
+      const personaMap = {
+        super_admin: { email: 'superadmin@zunme.ai', role: 'SUPER_ADMIN' },
+        'super admin': { email: 'superadmin@zunme.ai', role: 'SUPER_ADMIN' },
+        'super admin governance': { email: 'superadmin@zunme.ai', role: 'SUPER_ADMIN' },
+        admin: { email: 'admin@zunme.ai', role: 'ADMIN' },
+        'admin operations hub': { email: 'admin@zunme.ai', role: 'ADMIN' },
+        user: { email: 'alex.creator@zunme.ai', role: 'USER' },
+        'user ai workspace': { email: 'alex.creator@zunme.ai', role: 'USER' },
+        creator: { email: 'alex.creator@zunme.ai', role: 'USER' },
+        ads: { email: 'ads@zunme.ai', role: 'USER' },
+        'zunme ads platform': { email: 'ads@zunme.ai', role: 'USER' },
+        social: { email: 'social@zunme.ai', role: 'USER' },
+        'social & content scheduler': { email: 'social@zunme.ai', role: 'USER' },
+        business: { email: 'business@zunme.ai', role: 'USER' },
+        'business & crm hub': { email: 'business@zunme.ai', role: 'USER' }
       };
 
-      const email = personaEmailMap[target];
-      if (!email) {
-        return res.status(400).json({ success: false, error: 'Invalid persona or role identifier.' });
+      const mappedPersona = personaMap[target];
+      if (!mappedPersona) {
+        return res.status(400).json({ success: false, error: 'Invalid persona identifier.' });
       }
 
       const pool = getPool();
-      const [rows] = await pool.query('SELECT * FROM users WHERE email = ?', [email]);
+      const [rows] = await pool.query('SELECT * FROM users WHERE email = ?', [mappedPersona.email]);
       if (rows.length === 0) {
         return res.status(404).json({ success: false, error: 'Persona account not found in database.' });
       }
       const user = rows[0];
-
-      const assignedRole = (user.plan_badge === 'Super Admin' || user.email === 'superadmin@zunme.ai')
-        ? 'SUPER_ADMIN'
-        : (user.plan_badge === 'Admin' || user.email === 'admin@zunme.ai')
-          ? 'ADMIN'
-          : 'USER';
+      const dbRole = AuthService.normalizeRole(user.role);
+      if (dbRole !== mappedPersona.role) {
+        return res.status(403).json({
+          success: false,
+          error: 'Persona account role mismatch in database.'
+        });
+      }
+      const assignedRole = dbRole;
 
       const token = AuthService.generateToken({
         id: user.id,
+        name: user.name,
         email: user.email,
         role: assignedRole
       });

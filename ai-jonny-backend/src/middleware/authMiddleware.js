@@ -1,27 +1,114 @@
+import crypto from 'crypto';
 import { getPool } from '../db/pool.js';
 import { AuthService } from '../services/authService.js';
+import { config } from '../config/index.js';
+
+function getGuestSigningSecret() {
+  return (process.env.JWT_SECRET || config.auth?.jwtSecret || '').trim();
+}
+
+function parseCookies(cookieHeader) {
+  const cookies = {};
+  if (!cookieHeader || typeof cookieHeader !== 'string') return cookies;
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx > 0) {
+      const k = part.slice(0, idx).trim();
+      const v = part.slice(idx + 1).trim();
+      if (k) cookies[k] = decodeURIComponent(v);
+    }
+  }
+  return cookies;
+}
+
+function signGuestId(guestId) {
+  const secret = getGuestSigningSecret();
+  const sig = crypto.createHmac('sha256', secret).update(`guest:${guestId}`).digest('base64url');
+  return `${guestId}.${sig}`;
+}
+
+function verifySignedGuestToken(token) {
+  if (!token || typeof token !== 'string') return null;
+  const dotIdx = token.indexOf('.');
+  if (dotIdx <= 0) return null;
+  const guestId = token.slice(0, dotIdx);
+  const sigB64 = token.slice(dotIdx + 1);
+  if (!/^guest_[a-f0-9]{16,32}$/.test(guestId) || !sigB64) return null;
+
+  const secret = getGuestSigningSecret();
+  if (!secret) return null;
+
+  const expectedDigest = crypto.createHmac('sha256', secret).update(`guest:${guestId}`).digest();
+  let providedDigest;
+  try {
+    providedDigest = Buffer.from(sigB64, 'base64url');
+  } catch {
+    return null;
+  }
+  if (
+    providedDigest.length !== expectedDigest.length ||
+    providedDigest.toString('base64url') !== sigB64 ||
+    !crypto.timingSafeEqual(providedDigest, expectedDigest)
+  ) {
+    return null;
+  }
+  return guestId;
+}
 
 /**
  * Authentication & Session Isolation Middleware
- * 
- * - If Bearer Token is provided: Validates user identity and sets req.user (isGuest: false).
- * - If Guest Mode (or no credentials): Sets req.user (isGuest: true).
- * - Supports legacy/test X-User-Id header for test suite backward compatibility.
+ *
+ * - If Bearer Token is provided: Validates JWT + authoritative DB user role (isGuest: false).
+ * - Invalid/expired Bearer tokens return 401 and never fall back to guest mode.
+ * - If unauthenticated: Assigns an isolated, server-signed guest_<id> session (never trusts X-User-Id).
  */
 export async function authMiddleware(req, res, next) {
-  // 1. Check Bearer Token (Registered Logged-in User)
+  // 1. Check Authorization Header (Registered Logged-in User)
   const authHeader = req.headers['authorization'];
-  if (authHeader && authHeader.startsWith('Bearer ')) {
+  if (authHeader !== undefined) {
+    if (typeof authHeader !== 'string' || !authHeader.startsWith('Bearer ')) {
+      return res.status(401).json({
+        success: false,
+        error: 'Invalid Authorization header format.'
+      });
+    }
+
     const token = authHeader.slice(7).trim();
-    const decoded = AuthService.verifyToken(token);
+    if (!token) {
+      return res.status(401).json({
+        success: false,
+        error: 'Authentication token is missing.'
+      });
+    }
+
+    let decoded = null;
+    try {
+      decoded = AuthService.verifyToken(token);
+    } catch (err) {
+      return res.status(500).json({
+        success: false,
+        error: err.message || 'Authentication configuration error.'
+      });
+    }
 
     if (decoded && decoded.id) {
-      let role = decoded.role;
-      if (!role) {
-        if (decoded.email === 'superadmin@zunme.ai') role = 'SUPER_ADMIN';
-        else if (decoded.email === 'admin@zunme.ai') role = 'ADMIN';
-        else role = 'USER';
+      let role = AuthService.normalizeRole(decoded.role);
+      try {
+        const pool = getPool();
+        const [rows] = await pool.query('SELECT role, plan_badge FROM users WHERE id = ?', [decoded.id]);
+        if (rows.length > 0) {
+          if (rows[0].plan_badge === 'Suspended') {
+            return res.status(403).json({
+              success: false,
+              error: 'Your account has been suspended. Please contact an administrator.'
+            });
+          }
+          role = AuthService.normalizeRole(rows[0].role);
+        }
+      } catch {
+        // Fallback to signed token role if DB lookup temporarily unavailable
       }
+
       req.user = {
         id: decoded.id,
         name: decoded.name || 'User',
@@ -32,28 +119,33 @@ export async function authMiddleware(req, res, next) {
       return next();
     }
 
-    // Invalid or expired token: strictly treat as unauthenticated guest
-    req.user = {
-      id: 'guest',
-      name: 'Guest',
-      email: 'guest@workspace.local',
-      role: 'USER',
-      isGuest: true
-    };
-    return next();
+    // Invalid, expired, or manipulated Bearer token must NOT silently become a guest session
+    return res.status(401).json({
+      success: false,
+      error: 'Invalid or expired authentication token.'
+    });
   }
 
-  // 2. Unauthenticated Visitor / Guest Mode
-  // X-User-Id is strictly a device identifier for guest sessions and NEVER grants authenticated status.
-  const headerUserId = req.headers['x-user-id'];
-  const effectiveUserId = (headerUserId && headerUserId !== 'guest')
-    ? headerUserId
-    : 'user_default';
+  // 2. Unauthenticated Visitor / Guest Mode (Isolated Server-Issued Guest Session)
+  // Never trust client-supplied X-User-Id headers to prevent registered-user impersonation.
+  const cookies = parseCookies(req.headers['cookie']);
+  const candidateGuestToken = cookies.zunme_guest_sid || req.headers['x-guest-session'];
+  let guestUserId = verifySignedGuestToken(candidateGuestToken);
+
+  if (!guestUserId) {
+    guestUserId = `guest_${crypto.randomBytes(12).toString('hex')}`;
+    const signedGuestToken = signGuestId(guestUserId);
+    res.setHeader(
+      'Set-Cookie',
+      `zunme_guest_sid=${encodeURIComponent(signedGuestToken)}; Path=/; HttpOnly; SameSite=Lax`
+    );
+    res.setHeader('X-Guest-Session', signedGuestToken);
+  }
 
   req.user = {
-    id: effectiveUserId,
-    name: effectiveUserId === 'user_default' ? 'Alex Creator' : `User ${effectiveUserId.slice(-4)}`,
-    email: `${effectiveUserId}@workspace.local`,
+    id: guestUserId,
+    name: 'Guest',
+    email: `${guestUserId}@guest.local`,
     role: 'USER',
     isGuest: true
   };
@@ -61,9 +153,9 @@ export async function authMiddleware(req, res, next) {
   try {
     const pool = getPool();
     await pool.query(
-      `INSERT IGNORE INTO users (id, name, email, avatar_initials, plan_badge)
-       VALUES (?, ?, ?, 'KU', 'Active Member')`,
-      [effectiveUserId, req.user.name, req.user.email]
+      `INSERT IGNORE INTO users (id, name, email, avatar_initials, plan_badge, role)
+       VALUES (?, 'Guest', ?, 'GU', 'Guest', 'USER')`,
+      [guestUserId, req.user.email]
     );
   } catch {
     // Non-blocking

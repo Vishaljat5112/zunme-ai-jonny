@@ -12,6 +12,10 @@ export const config = {
   env: process.env.NODE_ENV || 'development',
   port: parseInt(process.env.PORT || '5000', 10),
   frontendUrl: process.env.FRONTEND_URL || 'http://localhost:5173',
+  auth: {
+    jwtSecret: process.env.JWT_SECRET ? process.env.JWT_SECRET.trim() : '',
+    enableDemoPersonaLogin: process.env.ENABLE_DEMO_PERSONA_LOGIN === 'true'
+  },
   db: {
     host: process.env.DB_HOST || '127.0.0.1',
     port: parseInt(process.env.DB_PORT || '3306', 10),
@@ -22,7 +26,7 @@ export const config = {
   },
   ai: {
     provider: process.env.AI_PROVIDER || 'ollama',
-    ollamaBaseUrl: process.env.OLLAMA_BASE_URL || 'http://159.198.65.194:11434',
+    ollamaBaseUrl: process.env.OLLAMA_BASE_URL ? process.env.OLLAMA_BASE_URL.trim() : '',
     ollamaDefaultModel: process.env.OLLAMA_DEFAULT_MODEL || 'gemma3:4b',
     ollamaToolModel: process.env.OLLAMA_TOOL_MODEL || 'qwen2.5:3b',
     geminiApiKey: process.env.GEMINI_API_KEY || '',

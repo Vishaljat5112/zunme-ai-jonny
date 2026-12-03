@@ -73,7 +73,13 @@ export class HealthController {
     }
 
     // 2. VPS Network Ping
-    const ollamaUrl = (config.ai.ollamaBaseUrl || 'http://127.0.0.1:11434').replace(/\/+$/, '');
+    const ollamaUrl = (config.ai.ollamaBaseUrl || '').replace(/\/+$/, '');
+    if (!ollamaUrl) {
+      results.vpsNetworkPing = 'Skipped: OLLAMA_BASE_URL not configured';
+      results.modelInference = 'Skipped: OLLAMA_BASE_URL not configured';
+      results.totalBenchmarkDuration = `${Math.round(performance.now() - t0)}ms`;
+      return res.json({ success: true, timestamp: new Date().toISOString(), results });
+    }
     try {
       const pingStart = performance.now();
       const pingRes = await fetch(`${ollamaUrl}/api/version`);
