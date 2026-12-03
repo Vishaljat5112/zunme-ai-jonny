@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Sparkles,
   Download,
@@ -13,6 +13,7 @@ import {
   Maximize2
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { apiClient } from '../../services/apiClient';
 import './StudioStyles.css';
 
 export interface GeneratedImageItem {
@@ -74,7 +75,7 @@ const STYLES = ['Photorealistic', '3D Render', 'Anime', 'Cyberpunk', 'Cinematic'
 const RATIOS: Array<'1:1' | '16:9' | '9:16' | '4:3'> = ['1:1', '16:9', '9:16', '4:3'];
 
 export const ImageStudio: React.FC = () => {
-  const { showToast } = useApp();
+  const { user, libraryItems, refreshLibrary, saveToLibrary, showToast } = useApp();
 
   // Generator Controls
   const [prompt, setPrompt] = useState('');
@@ -85,54 +86,154 @@ export const ImageStudio: React.FC = () => {
   const [quality, setQuality] = useState('Ultra HD (4K)');
   const [isAdvancedOpen, setIsAdvancedOpen] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [comfyHealthy, setComfyHealthy] = useState<boolean | null>(null);
+  const [comfyError, setComfyError] = useState<string | null>(null);
+  const [blobUrls, setBlobUrls] = useState<Record<string, string>>({});
+  const createdUrlsRef = useRef<string[]>([]);
 
-  // Gallery
+  useEffect(() => {
+    return () => {
+      createdUrlsRef.current.forEach((u) => {
+        try { URL.revokeObjectURL(u); } catch {}
+      });
+    };
+  }, []);
+
+  // Gallery (show sample presets only when user has no generated images yet)
   const [images, setImages] = useState<GeneratedImageItem[]>(INITIAL_IMAGES);
   const [zoomedImage, setZoomedImage] = useState<GeneratedImageItem | null>(null);
 
-  const handleGenerateImage = (e: React.FormEvent) => {
+  useEffect(() => {
+    apiClient.getImageHealth()
+      .then((res) => {
+        setComfyHealthy(Boolean(res.comfyUI?.healthy));
+        setComfyError(res.comfyUI?.healthy ? null : (res.comfyUI?.error || 'ComfyUI engine is offline locally.'));
+      })
+      .catch((err) => {
+        setComfyHealthy(false);
+        setComfyError(err instanceof Error ? err.message : 'Unable to check ComfyUI health.');
+      });
+  }, []);
+
+  // Load authenticated user's generated IMAGE items from MySQL library_items
+  useEffect(() => {
+    const savedImgs = libraryItems.filter((it) => it.contentType === 'IMAGE');
+    if (savedImgs.length === 0) return;
+
+    let cancelled = false;
+    (async () => {
+      const mapped: GeneratedImageItem[] = [];
+      for (const item of savedImgs) {
+        const meta = (item.sourceMetadata || {}) as Record<string, unknown>;
+        const filename = typeof meta.filename === 'string' ? meta.filename : item.content.split('/').pop() || '';
+        let objectUrl = blobUrls[filename] || '';
+        if (filename && !objectUrl && apiClient.getToken()) {
+          try {
+            const blob = await apiClient.fetchGeneratedImageBlob(filename);
+            objectUrl = URL.createObjectURL(blob);
+            createdUrlsRef.current.push(objectUrl);
+            if (!cancelled) {
+              setBlobUrls((prev) => ({ ...prev, [filename]: objectUrl }));
+            }
+          } catch {
+            // Skip missing/unreadable blob
+          }
+        }
+        mapped.push({
+          id: item.id,
+          prompt: item.title,
+          style: 'Generated',
+          aspectRatio: '1:1',
+          imageUrl: objectUrl || item.content,
+          seed: 0,
+          quality: 'SD 1.5',
+          createdAt: item.createdAt.split('T')[0],
+          savedToWarehouse: true
+        });
+      }
+      if (!cancelled && mapped.length > 0) {
+        setImages([...mapped, ...INITIAL_IMAGES]);
+      }
+    })();
+
+    return () => { cancelled = true; };
+  }, [libraryItems]);
+
+  const handleGenerateImage = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!prompt.trim()) {
       showToast('Please enter an image prompt description', 'warning');
       return;
     }
+    if (!user) {
+      showToast('Please sign in to generate and save images', 'warning');
+      return;
+    }
 
     setIsGenerating(true);
-    showToast('Synthesizing image with diffusion engine...', 'info');
+    setComfyError(null);
 
-    // Simulate diffusion generation
-    setTimeout(() => {
-      // Pick a curated dynamic visual based on style
-      const pool = [
-        'https://images.unsplash.com/photo-1620641788421-7a1c342ea42e?auto=format&fit=crop&w=1000&q=80',
-        'https://images.unsplash.com/photo-1634017839464-5c339ebe3cb4?auto=format&fit=crop&w=1000&q=80',
-        'https://images.unsplash.com/photo-1550745165-9bc0b252726f?auto=format&fit=crop&w=1000&q=80',
-        'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?auto=format&fit=crop&w=1000&q=80'
-      ];
-      const randomUrl = pool[Math.floor(Math.random() * pool.length)];
+    try {
+      const dims =
+        selectedRatio === '16:9' ? { width: 768, height: 432 } :
+        selectedRatio === '9:16' ? { width: 432, height: 768 } :
+        selectedRatio === '4:3' ? { width: 640, height: 480 } :
+        { width: 512, height: 512 };
+
+      const res = await apiClient.generateImage({
+        prompt: `${prompt.trim()}, ${selectedStyle} style`,
+        negativePrompt,
+        ...dims
+      });
+
+      if (!res.success || !res.image) {
+        throw new Error(res.error || 'Image generation failed.');
+      }
+
+      let previewUrl = res.image.url;
+      if (res.image.filename) {
+        try {
+          const blob = await apiClient.fetchGeneratedImageBlob(res.image.filename);
+          previewUrl = URL.createObjectURL(blob);
+          createdUrlsRef.current.push(previewUrl);
+        } catch {}
+      }
 
       const newImg: GeneratedImageItem = {
-        id: `img-${Date.now()}`,
+        id: res.image.promptId || `img-${Date.now()}`,
         prompt: prompt.trim(),
         style: selectedStyle,
         aspectRatio: selectedRatio,
-        imageUrl: randomUrl,
-        seed: seed + Math.floor(Math.random() * 1000),
+        imageUrl: previewUrl,
+        seed,
         quality,
-        createdAt: new Date().toISOString().split('T')[0]
+        createdAt: new Date().toISOString().split('T')[0],
+        savedToWarehouse: true
       };
 
-      setImages([newImg, ...images]);
+      setImages((prev) => [newImg, ...prev]);
+      await refreshLibrary();
+      showToast('Image generated and saved securely!', 'success');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Image generation service is unavailable.';
+      setComfyError(msg);
+      showToast(msg, 'error');
+    } finally {
       setIsGenerating(false);
-      showToast('Image rendered successfully!', 'success');
-    }, 1200);
+    }
   };
 
-  const handleSaveToWarehouse = (img: GeneratedImageItem) => {
-    setImages(
-      images.map((item) => (item.id === img.id ? { ...item, savedToWarehouse: true } : item))
-    );
-    showToast(`Saved "${img.prompt.slice(0, 30)}..." to AI Warehouse`, 'success');
+  const handleSaveToWarehouse = async (img: GeneratedImageItem) => {
+    const ok = await saveToLibrary({
+      title: img.prompt.slice(0, 80),
+      contentType: 'IMAGE',
+      content: img.imageUrl,
+      previewText: `${img.style} (${img.aspectRatio})`,
+      tags: ['image-studio', img.style.toLowerCase()]
+    });
+    if (ok) {
+      setImages((prev) => prev.map((item) => (item.id === img.id ? { ...item, savedToWarehouse: true } : item)));
+    }
   };
 
   const handleDownloadImage = (img: GeneratedImageItem) => {

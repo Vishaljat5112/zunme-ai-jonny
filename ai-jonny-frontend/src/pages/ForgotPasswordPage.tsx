@@ -5,18 +5,14 @@ import './AuthPages.css';
 
 export const ForgotPasswordPage: React.FC = () => {
   const [email, setEmail] = useState('');
-  const [isSubmitted, setIsSubmitted] = useState(false);
-  const [isLoading, setIsLoading] = useState(false);
+  const [noticeMessage, setNoticeMessage] = useState<string | null>(null);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email) return;
-
-    setIsLoading(true);
-    setTimeout(() => {
-      setIsLoading(false);
-      setIsSubmitted(true);
-    }, 600);
+    if (!email.trim()) return;
+    setNoticeMessage(
+      'Automated password recovery emails are not configured in this environment. Please contact your workspace administrator to reset your password.'
+    );
   };
 
   return (
@@ -32,28 +28,28 @@ export const ForgotPasswordPage: React.FC = () => {
           </p>
         </div>
 
-        {isSubmitted ? (
+        {noticeMessage ? (
           <div style={{ textAlign: 'center', padding: '12px 0' }}>
             <div
               style={{
                 width: '48px',
                 height: '48px',
                 borderRadius: '50%',
-                backgroundColor: 'var(--color-success-light)',
-                color: 'var(--color-success)',
+                backgroundColor: '#FEF3C7',
+                color: '#D97706',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
                 margin: '0 auto 16px'
               }}
             >
-              <CheckCircle2 size={26} />
+              <Mail size={24} />
             </div>
             <h3 style={{ fontSize: '17px', fontWeight: '600', marginBottom: '8px' }}>
-              Check your inbox
+              Password Reset Unavailable
             </h3>
             <p style={{ fontSize: '13.5px', color: 'var(--color-text-secondary)', marginBottom: '24px' }}>
-              If an account exists for <strong>{email}</strong>, you will receive password reset instructions shortly.
+              {noticeMessage}
             </p>
             <NavLink to="/login" className="btn btn-primary w-full">
               Back to Sign In
@@ -74,13 +70,12 @@ export const ForgotPasswordPage: React.FC = () => {
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="you@example.com"
                   required
-                  disabled={isLoading}
                 />
               </div>
             </div>
 
-            <button type="submit" className="btn btn-primary w-full" disabled={isLoading}>
-              {isLoading ? 'Sending Link...' : 'Send Recovery Link'}
+            <button type="submit" className="btn btn-primary w-full">
+              Request Password Reset
             </button>
 
             <div style={{ textAlign: 'center', marginTop: '20px' }}>

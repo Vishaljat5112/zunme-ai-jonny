@@ -43,6 +43,22 @@ export interface SearchResult {
   query: string;
   summary: string;
   sources: SearchSource[];
+  conversations?: Array<{
+    id: string;
+    title: string;
+    model?: string;
+    snippet?: string;
+    updated_at?: string;
+  }>;
+  messages?: Array<{
+    message_id: string;
+    conversation_id: string;
+    conversation_title?: string;
+    role: string;
+    snippet: string;
+    created_at: string;
+  }>;
+  totalCount?: number;
   timestamp: string;
 }
 
@@ -81,7 +97,7 @@ export interface SavedLibraryItem {
   content: string;
   previewText: string;
   folderId?: string | null;
-  sourceMetadata?: SearchSource[];
+  sourceMetadata?: SearchSource[] | Record<string, unknown>;
   tags?: string[];
   createdAt: string;
 }

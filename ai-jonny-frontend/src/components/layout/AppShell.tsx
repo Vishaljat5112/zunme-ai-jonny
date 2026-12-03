@@ -55,6 +55,7 @@ import './SuperAdminShell.css';
 export const AppShell: React.FC = () => {
   const {
     user,
+    isAuthLoading,
     logout,
     conversations,
     activeConversationId,
@@ -124,6 +125,16 @@ export const AppShell: React.FC = () => {
       location.pathname.startsWith('/social') ||
       location.pathname === '/'
     );
+
+  if (isAuthLoading && (isCrmRoute || !isPublicRoute)) {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100vh', background: '#F8FAFC', gap: '12px' }}>
+        <div style={{ width: '28px', height: '28px', border: '3px solid #E2E8F0', borderTopColor: '#635BFF', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }} />
+        <div style={{ fontSize: '13px', color: '#64748B', fontWeight: 600 }}>Initializing workspace session...</div>
+        <style>{`@keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }`}</style>
+      </div>
+    );
+  }
 
   if (!user && (isCrmRoute || !isPublicRoute)) {
     return <Navigate to="/login" replace />;

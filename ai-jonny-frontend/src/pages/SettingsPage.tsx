@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { User, Shield, Lock, Bell, AlertTriangle, Check, Sparkles } from 'lucide-react';
+import { AlertTriangle } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { apiClient } from '../services/apiClient';
 import './SettingsPage.css';
 
 export const SettingsPage: React.FC = () => {
@@ -15,19 +16,25 @@ export const SettingsPage: React.FC = () => {
   const [isSavingProfile, setIsSavingProfile] = useState(false);
   const [isSavingSecurity, setIsSavingSecurity] = useState(false);
 
-  const handleProfileSubmit = (e: React.FormEvent) => {
+  useEffect(() => {
+    setFullName(user?.fullName || '');
+  }, [user?.fullName]);
+
+  const handleProfileSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!fullName.trim()) return;
 
     setIsSavingProfile(true);
-    setTimeout(() => {
-      updateProfile(fullName.trim());
-      setIsSavingProfile(false);
-    }, 400);
+    await updateProfile(fullName.trim());
+    setIsSavingProfile(false);
   };
 
-  const handleSecuritySubmit = (e: React.FormEvent) => {
+  const handleSecuritySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!user) {
+      showToast('Please sign in to update your password', 'warning');
+      return;
+    }
     if (!currentPassword) {
       showToast('Please enter your current password', 'warning');
       return;
@@ -42,13 +49,18 @@ export const SettingsPage: React.FC = () => {
     }
 
     setIsSavingSecurity(true);
-    setTimeout(() => {
-      setIsSavingSecurity(false);
+    try {
+      const res = await apiClient.changePassword(currentPassword, newPassword);
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
-      showToast('Password updated successfully', 'success');
-    }, 600);
+      showToast(res.message || 'Password updated successfully', 'success');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to update password';
+      showToast(msg, 'error');
+    } finally {
+      setIsSavingSecurity(false);
+    }
   };
 
   return (

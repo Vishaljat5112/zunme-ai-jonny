@@ -175,5 +175,39 @@ export class AuthController {
       return res.status(500).json({ success: false, error: err.message });
     }
   }
+
+  /**
+   * PATCH /api/auth/profile
+   * Updates the authenticated user's profile name in MySQL.
+   */
+  static async updateProfile(req, res) {
+    try {
+      const { name } = req.body || {};
+      const user = await AuthService.updateProfile(req.user.id, { name });
+      return res.json({
+        success: true,
+        message: 'Profile updated successfully.',
+        user
+      });
+    } catch (err) {
+      const status = err.message === 'User account not found.' ? 404 : 400;
+      return res.status(status).json({ success: false, error: err.message });
+    }
+  }
+
+  /**
+   * POST /api/auth/change-password
+   * Updates password for authenticated user with current password verification.
+   */
+  static async changePassword(req, res) {
+    try {
+      const { currentPassword, newPassword } = req.body || {};
+      const result = await AuthService.changePassword(req.user.id, { currentPassword, newPassword });
+      return res.json(result);
+    } catch (err) {
+      const status = err.message === 'Current password is incorrect.' ? 401 : 400;
+      return res.status(status).json({ success: false, error: err.message });
+    }
+  }
 }
 

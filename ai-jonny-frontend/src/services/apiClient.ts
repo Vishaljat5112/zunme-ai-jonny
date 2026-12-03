@@ -60,6 +60,27 @@ export interface RoleCheckResponse {
   error?: string;
 }
 
+export interface NotificationApiItem {
+  id: string;
+  userId: string | null;
+  role: string | null;
+  title: string;
+  message: string;
+  category: string;
+  priority: 'high' | 'normal' | 'low';
+  iconType: string;
+  isRead: boolean;
+  time: string;
+  createdAt: string;
+}
+
+export interface LibraryFolderItem {
+  id: string;
+  name: string;
+  color: string;
+  created_at?: string;
+}
+
 export interface CrmContact {
   id: string;
   tenantId: string;
@@ -363,6 +384,21 @@ class ApiClient {
     });
   }
 
+  public async updateProfile(name: string): Promise<BackendUser> {
+    const res = await this.request<{ success: boolean; user: BackendUser }>('/auth/profile', {
+      method: 'PATCH',
+      body: JSON.stringify({ name: name.trim() })
+    });
+    return res.user;
+  }
+
+  public async changePassword(currentPassword: string, newPassword: string): Promise<{ success: boolean; message: string }> {
+    return this.request<{ success: boolean; message: string }>('/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, newPassword })
+    });
+  }
+
   public logout(): void {
     this.removeToken();
   }
@@ -385,6 +421,22 @@ class ApiClient {
     const res = await this.request<{ success: boolean; conversation: { id: string; title: string; created_at: string; updated_at: string } }>('/conversations', {
       method: 'POST',
       body: JSON.stringify({ id, title: title || 'New Conversation', model })
+    });
+    return {
+      id: res.conversation.id,
+      title: res.conversation.title,
+      createdAt: res.conversation.created_at,
+      updatedAt: res.conversation.updated_at
+    };
+  }
+
+  public async renameConversation(id: string, title: string): Promise<Conversation> {
+    const res = await this.request<{
+      success: boolean;
+      conversation: { id: string; title: string; created_at: string; updated_at: string };
+    }>(`/conversations/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ title: title.trim() })
     });
     return {
       id: res.conversation.id,
@@ -581,8 +633,53 @@ class ApiClient {
     return `${this.baseUrl}/attachments/${encodeURIComponent(id)}/file`;
   }
 
+  public async fetchAttachmentBlob(id: string): Promise<Blob> {
+    const url = this.getAttachmentUrl(id);
+    const token = this.getToken();
+    const headers: Record<string, string> = {};
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+    const response = await fetch(url, { method: 'GET', headers });
+    if (!response.ok) {
+      throw new ApiError(`Failed to retrieve attachment (${response.status})`, response.status);
+    }
+    return response.blob();
+  }
+
   public async deleteAttachment(id: string): Promise<void> {
     await this.request(`/attachments/${encodeURIComponent(id)}`, {
+      method: 'DELETE'
+    });
+  }
+
+  // --- Notifications Endpoints ---
+
+  public async getNotifications(): Promise<{ notifications: NotificationApiItem[]; unreadCount: number }> {
+    const res = await this.request<{ success: boolean; notifications: NotificationApiItem[]; unreadCount: number }>('/notifications', {
+      method: 'GET'
+    });
+    return { notifications: res.notifications || [], unreadCount: res.unreadCount || 0 };
+  }
+
+  public async markNotificationRead(id: string): Promise<void> {
+    await this.request(`/notifications/${encodeURIComponent(id)}/read`, {
+      method: 'PATCH'
+    });
+  }
+
+  public async markAllNotificationsRead(): Promise<void> {
+    await this.request('/notifications/mark-all-read', {
+      method: 'POST'
+    });
+  }
+
+  public async deleteNotification(id: string): Promise<void> {
+    await this.request(`/notifications/${encodeURIComponent(id)}`, {
+      method: 'DELETE'
+    });
+  }
+
+  public async clearAllNotifications(): Promise<void> {
+    await this.request('/notifications/clear-all', {
       method: 'DELETE'
     });
   }
@@ -651,6 +748,21 @@ class ApiClient {
     await this.request(`/library/${encodeURIComponent(id)}`, {
       method: 'DELETE'
     });
+  }
+
+  public async getLibraryFolders(): Promise<LibraryFolderItem[]> {
+    const res = await this.request<{ success: boolean; folders: LibraryFolderItem[] }>('/library/folders', {
+      method: 'GET'
+    });
+    return res.folders || [];
+  }
+
+  public async createLibraryFolder(name: string, color?: string): Promise<LibraryFolderItem> {
+    const res = await this.request<{ success: boolean; folder: LibraryFolderItem }>('/library/folders', {
+      method: 'POST',
+      body: JSON.stringify({ name: name.trim(), color })
+    });
+    return res.folder;
   }
 
   // --- AI Models & System Metadata ---
@@ -904,6 +1016,114 @@ class ApiClient {
       method: 'POST',
       body: JSON.stringify(data)
     });
+  }
+
+  // --- AI Search & Search History Endpoints ---
+
+  public async search(
+    query: string,
+    limit = 20
+  ): Promise<{
+    success: boolean;
+    query: string;
+    summary: string;
+    sources: Array<{
+      id: string;
+      title: string;
+      url: string;
+      domain: string;
+      snippet: string;
+      publishedDate?: string;
+    }>;
+    conversations: Array<{
+      id: string;
+      title: string;
+      model?: string;
+      snippet?: string;
+      updated_at?: string;
+    }>;
+    messages: Array<{
+      message_id: string;
+      conversation_id: string;
+      conversation_title?: string;
+      role: string;
+      snippet: string;
+      created_at: string;
+    }>;
+    totalCount: number;
+    timestamp: string;
+  }> {
+    const params = new URLSearchParams({ q: query.trim(), limit: String(limit) });
+    return this.request(`/search?${params.toString()}`, { method: 'GET' });
+  }
+
+  public async getSearchHistory(limit = 15): Promise<
+    Array<{ id: string; query: string; result_count: number; created_at: string }>
+  > {
+    const res = await this.request<{
+      success: boolean;
+      history: Array<{ id: string; query: string; result_count: number; created_at: string }>;
+    }>(`/search/history?limit=${limit}`, { method: 'GET' });
+    return res.history || [];
+  }
+
+  public async deleteSearchHistoryItem(id: string): Promise<void> {
+    await this.request(`/search/history/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  }
+
+  public async clearSearchHistory(): Promise<void> {
+    await this.request('/search/history', { method: 'DELETE' });
+  }
+
+  // --- Image Generation Endpoints ---
+
+  public async getImageHealth(): Promise<{
+    success: boolean;
+    comfyUI: { healthy: boolean; error?: string };
+    config?: { url?: string; defaultModel?: string };
+  }> {
+    return this.request('/images/health', { method: 'GET' });
+  }
+
+  public async generateImage(params: {
+    prompt: string;
+    negativePrompt?: string;
+    conversationId?: string;
+    width?: number;
+    height?: number;
+    steps?: number;
+    cfg?: number;
+  }): Promise<{
+    success: boolean;
+    image?: {
+      url: string;
+      filename: string;
+      prompt: string;
+      promptId?: string;
+      sizeBytes?: number;
+    };
+    error?: string;
+  }> {
+    return this.request('/images/generate', {
+      method: 'POST',
+      body: JSON.stringify(params)
+    });
+  }
+
+  public async fetchGeneratedImageBlob(filename: string): Promise<Blob> {
+    const token = this.getToken();
+    const headers: Record<string, string> = {};
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+    const response = await fetch(`${this.baseUrl}/images/file/${encodeURIComponent(filename)}`, {
+      method: 'GET',
+      headers
+    });
+    if (!response.ok) {
+      throw new ApiError(`Failed to fetch generated image (${response.status})`, response.status);
+    }
+    return response.blob();
   }
 }
 
