@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Sparkles,
   ShieldCheck,
@@ -11,21 +11,50 @@ import {
   AlertCircle
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { apiClient } from '../../services/apiClient';
 import { CreatorSubmission } from '../../types';
 import '../../styles/dashboard.css';
 
 export const AdminCreatorManagementPage: React.FC = () => {
-  const { creatorSubmissions, updateCreatorSubmissionStatus, showToast } = useApp();
+  const { showToast } = useApp();
+  const [creatorSubmissions, setCreatorSubmissions] = useState<CreatorSubmission[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedSub, setSelectedSub] = useState<CreatorSubmission | null>(null);
+
+  useEffect(() => {
+    apiClient.getAdminCreatorSubmissions()
+      .then((res) => {
+        const mapped = (res.submissions || []).map((s) => ({
+          id: String(s.id),
+          title: String(s.title || ''),
+          type: String(s.type || 'Template'),
+          category: String(s.category || 'General'),
+          status: (String(s.status || 'IN_REVIEW') as CreatorSubmission['status']),
+          submittedAt: String(s.submitted_at || s.submittedAt || new Date().toISOString()),
+          downloads: Number(s.downloads || 0),
+          feedback: s.feedback ? String(s.feedback) : undefined
+        }));
+        setCreatorSubmissions(mapped);
+      })
+      .catch((err: unknown) => showToast(err instanceof Error ? err.message : 'Failed to load creator queue.', 'error'));
+  }, [showToast]);
 
   const filtered = creatorSubmissions.filter((s) =>
     s.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
     s.category.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
-  const handleStatusChange = (id: string, status: CreatorSubmission['status']) => {
-    updateCreatorSubmissionStatus(id, status);
+  const handleStatusChange = async (id: string, status: string) => {
+    if (status !== 'APPROVED' && status !== 'REJECTED') return;
+    try {
+      await apiClient.reviewAdminCreatorSubmission(id, status);
+      setCreatorSubmissions((prev) =>
+        prev.map((s) => (s.id === id ? { ...s, status: (status === 'REJECTED' ? 'CHANGES_REQUESTED' : status) as CreatorSubmission['status'] } : s))
+      );
+      showToast(`Submission ${status.toLowerCase()} in MySQL`, 'success');
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Failed to update submission.', 'error');
+    }
   };
 
   return (

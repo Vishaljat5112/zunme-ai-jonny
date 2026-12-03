@@ -35,25 +35,37 @@ export const SuperAdminSettingsPage: React.FC = () => {
         }
       })
       .catch(() => {});
+    apiClient.getAdminSettings()
+      .then((res) => {
+        const s = res.settings || {};
+        if (s.maintenance_mode !== undefined) setMaintenanceMode(s.maintenance_mode === true || s.maintenance_mode === 'true');
+        if (s.default_model) setDefaultModel(String(s.default_model));
+        if (s.search_verification_strict !== undefined) setSearchVerificationStrict(s.search_verification_strict === true || s.search_verification_strict === 'true');
+        if (s.chat_hourly_cap !== undefined) setChatHourlyCap(Number(s.chat_hourly_cap));
+        if (s.search_hourly_cap !== undefined) setSearchHourlyCap(Number(s.search_hourly_cap));
+        if (s.session_timeout_minutes !== undefined) setSessionTimeoutMinutes(Number(s.session_timeout_minutes));
+      })
+      .catch(() => {});
   }, []);
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      await apiClient.updateAdminCrmSettings(crmModuleEnabled);
-    } catch (err: any) {
-      console.warn('CRM setting update warning:', err.message);
+      await Promise.all([
+        apiClient.updateAdminCrmSettings(crmModuleEnabled),
+        apiClient.updateAdminSettings({
+          maintenance_mode: maintenanceMode,
+          default_model: defaultModel,
+          search_verification_strict: searchVerificationStrict,
+          chat_hourly_cap: chatHourlyCap,
+          search_hourly_cap: searchHourlyCap,
+          session_timeout_minutes: sessionTimeoutMinutes
+        })
+      ]);
+      showToast('Global platform settings saved to MySQL & audit log recorded', 'success');
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Failed to save settings.', 'error');
     }
-
-    addAuditLog({
-      actor: user?.fullName || 'SuperAdmin (Root)',
-      role: 'SUPER_ADMIN',
-      action: 'PLATFORM_SETTINGS_UPDATED',
-      resource: `CRM nErgy: ${crmModuleEnabled ? 'ENABLED' : 'DISABLED'}, Routing: ${defaultModel}, Maintenance: ${maintenanceMode ? 'ON' : 'OFF'}`,
-      ipAddress: '127.0.0.1',
-      status: 'SUCCESS'
-    });
-    showToast('Global platform settings saved successfully', 'success');
   };
 
   const handleResetDefaults = () => {

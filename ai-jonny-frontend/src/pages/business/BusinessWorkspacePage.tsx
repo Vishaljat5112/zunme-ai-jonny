@@ -66,6 +66,7 @@ import {
   CrmProject,
   CrmTask
 } from '../../services/apiClient';
+import { aiService } from '../../services/aiService';
 import '../../styles/dashboard.css';
 import './BusinessWorkspacePage.css';
 
@@ -84,12 +85,12 @@ interface CrmLead {
 
 export const BusinessWorkspacePage: React.FC = () => {
   const {
+    libraryItems,
+    saveToLibrary,
+    updateLibraryItem,
+    deleteFromLibrary,
     brandProfile,
     updateBrandProfile,
-    businessProjects,
-    addBusinessProject,
-    calendarEvents,
-    addCalendarEvent,
     showToast,
     user
   } = useApp();
@@ -159,13 +160,122 @@ export const BusinessWorkspacePage: React.FC = () => {
     navigate(slug === 'overview' ? '/business/overview' : `/business/${slug}`);
   };
 
-  // Brand Profile State
+  // Multi-Brand Profile State (persisted in library_items contentType='BRAND')
+  const savedBrands = React.useMemo(() => libraryItems.filter((it) => it.contentType === 'BRAND'), [libraryItems]);
+  const [activeBrandId, setActiveBrandId] = useState<string | null>(null);
   const [bName, setBName] = useState(brandProfile.brandName);
   const [bTagline, setBTagline] = useState(brandProfile.tagline);
   const [bVoice, setBVoice] = useState(brandProfile.voiceTone);
   const [bAudience, setBAudience] = useState(brandProfile.targetAudience);
   const [bValues, setBValues] = useState(brandProfile.coreValues);
   const [bMission, setBMission] = useState(brandProfile.missionStatement);
+  const [bPrimaryColor, setBPrimaryColor] = useState('#6E56CF');
+  const [bSecondaryColor, setBSecondaryColor] = useState('#0EA5E9');
+  const [bHeadingFont, setBHeadingFont] = useState('Inter');
+  const [bBodyFont, setBBodyFont] = useState('Inter');
+  const [bLogoUrl, setBLogoUrl] = useState('');
+  const [bLogoPreviewUrl, setBLogoPreviewUrl] = useState('');
+  const [isUploadingLogo, setIsUploadingLogo] = useState(false);
+  const [isGeneratingBrandAi, setIsGeneratingBrandAi] = useState(false);
+
+  useEffect(() => {
+    let revoked = false;
+    let objectUrl = '';
+    const match = bLogoUrl.match(/\/attachments\/([^/]+)\/file/);
+    if (match && match[1]) {
+      apiClient
+        .fetchAttachmentBlob(match[1])
+        .then((blob) => {
+          if (revoked) return;
+          objectUrl = URL.createObjectURL(blob);
+          setBLogoPreviewUrl(objectUrl);
+        })
+        .catch(() => {
+          if (!revoked) setBLogoPreviewUrl('');
+        });
+    } else {
+      setBLogoPreviewUrl(bLogoUrl);
+    }
+    return () => {
+      revoked = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [bLogoUrl]);
+
+  const handleUploadBrandLogo = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setIsUploadingLogo(true);
+    try {
+      const convKey = `brand_logo_${Date.now()}`;
+      const uploaded = await apiClient.uploadFiles(convKey, [file]);
+      if (uploaded.length > 0 && uploaded[0].id) {
+        setBLogoUrl(`/api/attachments/${uploaded[0].id}/file`);
+        showToast('Brand logo uploaded to secure storage.', 'success');
+      }
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Failed to upload brand logo.', 'error');
+    } finally {
+      setIsUploadingLogo(false);
+      e.target.value = '';
+    }
+  };
+
+  const loadBrandIntoForm = (item: (typeof savedBrands)[number]) => {
+    const meta = (item.sourceMetadata && !Array.isArray(item.sourceMetadata) ? item.sourceMetadata : {}) as Record<string, unknown>;
+    setActiveBrandId(item.id);
+    const name = String(meta.brandName || item.title || '');
+    const tagline = String(meta.tagline || '');
+    const voice = String(meta.voiceTone || '');
+    const audience = String(meta.targetAudience || '');
+    const values = String(meta.coreValues || '');
+    const mission = String(meta.missionStatement || item.content || '');
+    setBName(name);
+    setBTagline(tagline);
+    setBVoice(voice);
+    setBAudience(audience);
+    setBValues(values);
+    setBMission(mission);
+    setBPrimaryColor(String(meta.primaryColor || '#6E56CF'));
+    setBSecondaryColor(String(meta.secondaryColor || '#0EA5E9'));
+    setBHeadingFont(String(meta.headingFont || 'Inter'));
+    setBBodyFont(String(meta.bodyFont || 'Inter'));
+    setBLogoUrl(String(meta.logoUrl || ''));
+    updateBrandProfile({
+      brandName: name,
+      tagline,
+      voiceTone: voice,
+      targetAudience: audience,
+      coreValues: values,
+      missionStatement: mission
+    });
+  };
+
+  React.useEffect(() => {
+    if (!activeBrandId && savedBrands.length > 0) {
+      loadBrandIntoForm(savedBrands[0]);
+    }
+  }, [savedBrands, activeBrandId]);
+
+  // Real Calendar Events (persisted in library_items contentType='CALENDAR_EVENT')
+  const savedCalendarEvents = React.useMemo(() => {
+    return libraryItems
+      .filter((it) => it.contentType === 'CALENDAR_EVENT')
+      .map((it) => {
+        const meta = (it.sourceMetadata && !Array.isArray(it.sourceMetadata) ? it.sourceMetadata : {}) as Record<string, unknown>;
+        return {
+          id: it.id,
+          title: it.title,
+          platform: String(meta.platform || 'LinkedIn'),
+          date: String(meta.date || it.createdAt.split('T')[0]),
+          status: String(meta.status || 'Scheduled'),
+          format: String(meta.format || it.content || 'Social / Post')
+        };
+      });
+  }, [libraryItems]);
+
+  // Real Dashboard CRM Metrics
+  const [dashboardMetrics, setDashboardMetrics] = useState<CrmMetrics | null>(null);
 
   // New Project State
   const [pName, setPName] = useState('');
@@ -212,16 +322,34 @@ export const BusinessWorkspacePage: React.FC = () => {
   const [isDeployingAd, setIsDeployingAd] = useState(false);
   const [deployedAdSuccess, setDeployedAdSuccess] = useState(false);
 
-  const handleDeployStarterAd = () => {
+  const handleDeployStarterAd = async () => {
     setIsDeployingAd(true);
-    setTimeout(() => {
-      setIsDeployingAd(false);
-      setDeployedAdSuccess(true);
-      showToast(
-        `Starter Campaign "${starterHeadline.slice(0, 32)}..." deployed to Zunme Ads Engine! ($${starterAdBudget}/day ${starterPaymentModel})`,
-        'success'
+    setDeployedAdSuccess(false);
+    try {
+      const res = await aiService.generateCompletion(
+        `Brand: ${bName || brandProfile.brandName}\nVoice: ${bVoice || brandProfile.voiceTone}\nHeadline: ${starterHeadline}\nDescription: ${starterDescription}\nKeywords: ${starterKeywords}\n\nGenerate concise ad copy variations (2 headlines, 2 descriptions, CTA) ready to save or transfer to Zunme Ads.`,
+        {
+          systemPrompt: 'You are Zunme Marketing Strategist. Generate clean, honest ad copy without fabricating campaign metrics.',
+          context: 'MARKETING_WORKSPACE'
+        }
       );
-    }, 900);
+      if (!res.success || !res.content) {
+        throw new Error(res.error || 'AI provider returned empty marketing copy.');
+      }
+      setDeployedAdSuccess(true);
+      await saveToLibrary({
+        title: `Marketing Ad Copy: ${starterHeadline.slice(0, 45)}`,
+        contentType: 'MARKETING',
+        content: res.content,
+        previewText: starterDescription.slice(0, 120),
+        tags: ['marketing', starterPaymentModel, bName || 'brand']
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'AI provider unavailable for marketing copy generation. Live ad network launch is planned for Batch 5.';
+      showToast(msg, 'error');
+    } finally {
+      setIsDeployingAd(false);
+    }
   };
 
   // Real CRM nErgy Enterprise State
@@ -429,6 +557,11 @@ export const BusinessWorkspacePage: React.FC = () => {
     }
     if (activeTab === 'Projects' || activeTab === 'Overview') {
       fetchProjects();
+      apiClient.getCrmMetrics().then((m) => {
+        if (m && m.success) {
+          setDashboardMetrics(m.metrics || null);
+        }
+      }).catch(() => {});
     }
   }, [activeTab]);
 
@@ -587,16 +720,97 @@ export const BusinessWorkspacePage: React.FC = () => {
     }
   };
 
-  const handleSaveBrandProfile = (e: React.FormEvent) => {
+  const handleSaveBrandProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    updateBrandProfile({
-      brandName: bName,
-      tagline: bTagline,
-      voiceTone: bVoice,
-      targetAudience: bAudience,
-      coreValues: bValues,
-      missionStatement: bMission
-    });
+    if (!bName.trim()) {
+      showToast('Brand Name is required', 'error');
+      return;
+    }
+    const brandPayload = {
+      brandName: bName.trim(),
+      tagline: bTagline.trim(),
+      voiceTone: bVoice.trim(),
+      targetAudience: bAudience.trim(),
+      coreValues: bValues.trim(),
+      missionStatement: bMission.trim(),
+      primaryColor: bPrimaryColor,
+      secondaryColor: bSecondaryColor,
+      headingFont: bHeadingFont,
+      bodyFont: bBodyFont,
+      logoUrl: bLogoUrl.trim()
+    };
+
+    if (activeBrandId) {
+      const ok = await updateLibraryItem(activeBrandId, {
+        title: brandPayload.brandName,
+        content: brandPayload.missionStatement || brandPayload.tagline || brandPayload.brandName,
+        previewText: brandPayload.tagline || brandPayload.voiceTone,
+        sourceMetadata: brandPayload,
+        tags: ['brand', brandPayload.brandName]
+      });
+      if (ok) {
+        updateBrandProfile(brandPayload);
+        showToast(`Updated brand "${brandPayload.brandName}" in database!`, 'success');
+      }
+    } else {
+      const ok = await saveToLibrary({
+        title: brandPayload.brandName,
+        contentType: 'BRAND',
+        content: brandPayload.missionStatement || brandPayload.tagline || brandPayload.brandName,
+        previewText: brandPayload.tagline || brandPayload.voiceTone,
+        sourceMetadata: brandPayload,
+        tags: ['brand', brandPayload.brandName]
+      });
+      if (ok) {
+        updateBrandProfile(brandPayload);
+      }
+    }
+  };
+
+  const handleNewBrand = () => {
+    setActiveBrandId(null);
+    setBName('');
+    setBTagline('');
+    setBVoice('');
+    setBAudience('');
+    setBValues('');
+    setBMission('');
+    setBPrimaryColor('#6E56CF');
+    setBSecondaryColor('#0EA5E9');
+    setBHeadingFont('Inter');
+    setBBodyFont('Inter');
+    setBLogoUrl('');
+  };
+
+  const handleDeleteBrand = async () => {
+    if (!activeBrandId) return;
+    const ok = await deleteFromLibrary(activeBrandId);
+    if (ok) {
+      handleNewBrand();
+    }
+  };
+
+  const handleGenerateBrandGuidelines = async () => {
+    if (!bName.trim()) {
+      showToast('Enter a Brand Name first', 'warning');
+      return;
+    }
+    setIsGeneratingBrandAi(true);
+    try {
+      const res = await aiService.generateCompletion(
+        `Brand Name: ${bName.trim()}\nTagline: ${bTagline}\nVoice: ${bVoice}\nAudience: ${bAudience}\nGenerate concise Mission Statement and Core Positioning Pillars.`,
+        { systemPrompt: 'You are a Brand Strategist. Reply concisely.', context: 'BRANDING' }
+      );
+      if (!res.success || !res.content) {
+        throw new Error(res.error || 'AI provider returned empty guidelines.');
+      }
+      setBMission(res.content);
+      showToast('Generated brand guidelines via Zunme AI', 'success');
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'AI provider unavailable for brand guideline generation.', 'error');
+    } finally {
+      setIsGeneratingBrandAi(false);
+    }
   };
 
   const handleCreateProject = async (e: React.FormEvent) => {
@@ -785,18 +999,33 @@ export const BusinessWorkspacePage: React.FC = () => {
     }
   };
 
-  const handleAddCalendarPost = (e: React.FormEvent) => {
+  const handleAddCalendarPost = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!cTitle.trim()) return;
-    addCalendarEvent({
+    if (!cDate) {
+      showToast('Please select a target date', 'warning');
+      return;
+    }
+    const ok = await saveToLibrary({
       title: cTitle.trim(),
-      platform: cPlatform,
-      date: cDate,
-      status: 'Scheduled',
-      format: 'Social / Post'
+      contentType: 'CALENDAR_EVENT',
+      content: `${cPlatform} scheduled item`,
+      previewText: `${cPlatform} • ${cDate}`,
+      sourceMetadata: {
+        platform: cPlatform,
+        date: cDate,
+        status: 'Scheduled',
+        format: 'Social / Post'
+      },
+      tags: ['calendar', cPlatform]
     });
-    setCTitle('');
-    showToast('Post added to Content Calendar', 'success');
+    if (ok) {
+      setCTitle('');
+    }
+  };
+
+  const handleDeleteCalendarPost = async (id: string) => {
+    await deleteFromLibrary(id);
   };
 
   return (
@@ -815,7 +1044,7 @@ export const BusinessWorkspacePage: React.FC = () => {
 
         <div className="dashboard-header-actions">
           <div className="badge badge-primary">
-            {realProjects.length > 0 ? realProjects.length : businessProjects.length} Active Business Projects
+            {realProjects.length} Active Business Projects
           </div>
         </div>
       </div>
@@ -831,8 +1060,8 @@ export const BusinessWorkspacePage: React.FC = () => {
                 </div>
                 <span className="metric-badge positive">Active</span>
               </div>
-              <div className="metric-value">{realProjects.length > 0 ? realProjects.length : businessProjects.length}</div>
-              <div className="metric-label">Ongoing Business Campaigns</div>
+              <div className="metric-value">{realProjects.length}</div>
+              <div className="metric-label">CRM Projects ({dashboardMetrics?.activeDealsCount ?? 0} Active Deals)</div>
             </div>
 
             <div className="metric-card">
@@ -842,7 +1071,7 @@ export const BusinessWorkspacePage: React.FC = () => {
                 </div>
                 <span className="metric-badge neutral">Scheduled</span>
               </div>
-              <div className="metric-value">{calendarEvents.length}</div>
+              <div className="metric-value">{savedCalendarEvents.length}</div>
               <div className="metric-label">Editorial Calendar Items</div>
             </div>
 
@@ -851,9 +1080,9 @@ export const BusinessWorkspacePage: React.FC = () => {
                 <div className="metric-icon-box" style={{ color: '#34D399', background: 'rgba(16, 185, 129, 0.12)' }}>
                   <Sparkles size={20} />
                 </div>
-                <span className="metric-badge positive">Synced</span>
+                <span className="metric-badge positive">{savedBrands.length} Saved</span>
               </div>
-              <div className="metric-value">{brandProfile.brandName}</div>
+              <div className="metric-value">{bName || brandProfile.brandName}</div>
               <div className="metric-label">Active Brand Identity Profile</div>
             </div>
           </div>
@@ -969,7 +1198,11 @@ export const BusinessWorkspacePage: React.FC = () => {
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                {(realProjects.length > 0 ? realProjects : businessProjects).map((proj) => (
+                {realProjects.length === 0 ? (
+                  <div style={{ padding: '16px', textAlign: 'center', color: '#64748B', fontSize: '13px' }}>
+                    No CRM projects yet. Create one in the Projects tab.
+                  </div>
+                ) : realProjects.map((proj) => (
                   <div
                     key={proj.id}
                     style={{
@@ -1012,7 +1245,11 @@ export const BusinessWorkspacePage: React.FC = () => {
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                {calendarEvents.map((ev) => (
+                {savedCalendarEvents.length === 0 ? (
+                  <div style={{ padding: '16px', textAlign: 'center', color: '#64748B', fontSize: '13px' }}>
+                    No scheduled calendar events yet.
+                  </div>
+                ) : savedCalendarEvents.map((ev) => (
                   <div
                     key={ev.id}
                     style={{
@@ -1042,11 +1279,33 @@ export const BusinessWorkspacePage: React.FC = () => {
 
       {/* Tab: Brand Profile */}
       {activeTab === 'Brand Profile' && (
-        <div className="glass-panel" style={{ maxWidth: '780px', margin: '0 auto', width: '100%' }}>
-          <div className="panel-header">
-            <div className="panel-title">Brand Voice & Persona Configuration</div>
-            <span className="badge badge-success">Active Grounding Persona</span>
+        <div className="glass-panel" style={{ maxWidth: '820px', margin: '0 auto', width: '100%' }}>
+          <div className="panel-header" style={{ flexWrap: 'wrap', gap: '10px' }}>
+            <div className="panel-title">Brand Voice &amp; Multi-Brand Management</div>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              <button type="button" className="btn btn-outline btn-sm" onClick={handleNewBrand}>
+                <Plus size={13} /> New Brand
+              </button>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={handleGenerateBrandGuidelines} disabled={isGeneratingBrandAi}>
+                <Sparkles size={13} /> {isGeneratingBrandAi ? 'Drafting...' : 'AI Draft Mission'}
+              </button>
+            </div>
           </div>
+
+          {savedBrands.length > 0 && (
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '16px' }}>
+              {savedBrands.map((b) => (
+                <button
+                  key={b.id}
+                  type="button"
+                  className={`btn btn-sm ${activeBrandId === b.id ? 'btn-primary' : 'btn-outline'}`}
+                  onClick={() => loadBrandIntoForm(b)}
+                >
+                  {b.title}
+                </button>
+              ))}
+            </div>
+          )}
 
           <form onSubmit={handleSaveBrandProfile} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
             <div className="form-grid-2">
@@ -1074,6 +1333,66 @@ export const BusinessWorkspacePage: React.FC = () => {
                   onChange={(e) => setBTagline(e.target.value)}
                 />
               </div>
+            </div>
+
+            <div className="form-grid-2">
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: '700', color: '#111625', marginBottom: '6px' }}>
+                  Primary &amp; Secondary Brand Colors
+                </label>
+                <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
+                  <input type="color" value={bPrimaryColor} onChange={(e) => setBPrimaryColor(e.target.value)} aria-label="Primary color" />
+                  <input type="color" value={bSecondaryColor} onChange={(e) => setBSecondaryColor(e.target.value)} aria-label="Secondary color" />
+                  <span style={{ fontSize: '12px', color: '#64748B' }}>{bPrimaryColor} / {bSecondaryColor}</span>
+                </div>
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: '700', color: '#111625', marginBottom: '6px' }}>
+                  Typography (Heading / Body Fonts)
+                </label>
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <input type="text" className="input-field" placeholder="Heading font" value={bHeadingFont} onChange={(e) => setBHeadingFont(e.target.value)} />
+                  <input type="text" className="input-field" placeholder="Body font" value={bBodyFont} onChange={(e) => setBBodyFont(e.target.value)} />
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontSize: '12px', fontWeight: '700', color: '#111625', marginBottom: '6px' }}>
+                Brand Logo (Upload or URL)
+              </label>
+              <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                <input
+                  type="text"
+                  className="input-field"
+                  placeholder="https://... or /api/attachments/..."
+                  value={bLogoUrl}
+                  onChange={(e) => setBLogoUrl(e.target.value)}
+                  style={{ flex: 1 }}
+                />
+                <label className="btn btn-secondary btn-sm" style={{ cursor: isUploadingLogo ? 'wait' : 'pointer', whiteSpace: 'nowrap' }}>
+                  <Upload size={13} />
+                  <span>{isUploadingLogo ? 'Uploading...' : 'Upload Logo'}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleUploadBrandLogo}
+                    disabled={isUploadingLogo}
+                    style={{ display: 'none' }}
+                  />
+                </label>
+              </div>
+              {bLogoPreviewUrl && (
+                <div style={{ marginTop: '8px', display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <img
+                    src={bLogoPreviewUrl}
+                    alt="Brand logo preview"
+                    style={{ width: '44px', height: '44px', objectFit: 'contain', borderRadius: '8px', border: '1px solid #E8ECF5', background: '#FAFBFD' }}
+                  />
+                  <span style={{ fontSize: '11px', color: '#5F6B85' }}>Verified Logo Preview</span>
+                </div>
+              )}
             </div>
 
             <div>
@@ -1124,10 +1443,16 @@ export const BusinessWorkspacePage: React.FC = () => {
               />
             </div>
 
-            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '10px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '10px', gap: '10px' }}>
+              {activeBrandId ? (
+                <button type="button" className="btn btn-outline" style={{ color: '#DC2626', borderColor: '#FCA5A5' }} onClick={handleDeleteBrand}>
+                  <Trash2 size={14} />
+                  <span>Delete Brand</span>
+                </button>
+              ) : <span />}
               <button type="submit" className="btn btn-primary">
                 <Save size={14} />
-                <span>Save Brand Profile</span>
+                <span>{activeBrandId ? 'Update Brand Profile' : 'Save New Brand'}</span>
               </button>
             </div>
           </form>
@@ -1377,17 +1702,31 @@ export const BusinessWorkspacePage: React.FC = () => {
                     <th>Platform Channel</th>
                     <th>Target Date</th>
                     <th>Status</th>
+                    <th>Action</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {calendarEvents.map((ev) => (
-                    <tr key={ev.id}>
-                      <td style={{ fontWeight: '700', color: '#111625' }}>{ev.title}</td>
-                      <td><span className="badge badge-neutral">{ev.platform}</span></td>
-                      <td>{ev.date}</td>
-                      <td><span className="status-chip success">{ev.status}</span></td>
+                  {savedCalendarEvents.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} style={{ textAlign: 'center', padding: '24px', color: '#64748B' }}>
+                        No scheduled calendar events yet. Add one above to persist in your workspace.
+                      </td>
                     </tr>
-                  ))}
+                  ) : (
+                    savedCalendarEvents.map((ev) => (
+                      <tr key={ev.id}>
+                        <td style={{ fontWeight: '700', color: '#111625' }}>{ev.title}</td>
+                        <td><span className="badge badge-neutral">{ev.platform}</span></td>
+                        <td>{ev.date}</td>
+                        <td><span className="status-chip success">{ev.status}</span></td>
+                        <td>
+                          <button type="button" className="btn-ghost" onClick={() => handleDeleteCalendarPost(ev.id)} title="Delete event" style={{ color: '#EF4444' }}>
+                            <Trash2 size={14} />
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>

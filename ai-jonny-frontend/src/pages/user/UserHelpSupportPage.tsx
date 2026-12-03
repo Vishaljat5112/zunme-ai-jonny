@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   LifeBuoy,
   HelpCircle,
@@ -11,6 +11,7 @@ import {
   ChevronUp
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { apiClient } from '../../services/apiClient';
 import '../../styles/dashboard.css';
 
 interface FAQItem {
@@ -43,13 +44,45 @@ export const UserHelpSupportPage: React.FC = () => {
   const [category, setCategory] = useState('Technical Question');
   const [message, setMessage] = useState('');
   const [openFaq, setOpenFaq] = useState<number | null>(0);
+  const [tickets, setTickets] = useState<Array<Record<string, unknown>>>([]);
+  const [isLoadingTickets, setIsLoadingTickets] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const handleSubmitTicket = (e: React.FormEvent) => {
+  const loadTickets = async () => {
+    setIsLoadingTickets(true);
+    try {
+      const res = await apiClient.getUserSupportTickets();
+      setTickets(Array.isArray(res.tickets) ? res.tickets : []);
+    } catch {
+      // ignore initial load error
+    } finally {
+      setIsLoadingTickets(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadTickets();
+  }, []);
+
+  const handleSubmitTicket = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!subject.trim() || !message.trim()) return;
-    showToast('Support ticket dispatched! Our operations team typically responds within 1 hour.', 'success');
-    setSubject('');
-    setMessage('');
+    if (!subject.trim() || !message.trim() || isSubmitting) return;
+    setIsSubmitting(true);
+    try {
+      await apiClient.createSupportTicket({
+        subject: subject.trim(),
+        category,
+        message: message.trim()
+      });
+      showToast('Support ticket submitted and saved for our operations team.', 'success');
+      setSubject('');
+      setMessage('');
+      await loadTickets();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to submit support ticket.', 'error');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -212,6 +245,65 @@ export const UserHelpSupportPage: React.FC = () => {
             ))}
           </div>
         </div>
+      </div>
+
+      {/* User's Real Submitted Support Tickets */}
+      <div className="glass-panel" style={{ marginTop: '20px' }}>
+        <div className="panel-header">
+          <div className="panel-title">
+            <CheckCircle2 size={18} color="#10B981" />
+            My Support Tickets ({tickets.length})
+          </div>
+          <span className="badge badge-neutral">Live Ticket History</span>
+        </div>
+
+        {isLoadingTickets ? (
+          <div style={{ fontSize: '13px', color: '#5F6B85', padding: '12px 0' }}>
+            Loading your support tickets...
+          </div>
+        ) : tickets.length === 0 ? (
+          <div style={{ fontSize: '13px', color: '#5F6B85', padding: '12px 0' }}>
+            No support tickets submitted yet. Use the form above to contact operations.
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            {tickets.map((t) => {
+              const status = String(t.status || 'OPEN');
+              const badgeClass =
+                status === 'RESOLVED' || status === 'CLOSED'
+                  ? 'badge-success'
+                  : status === 'IN_PROGRESS'
+                  ? 'badge-primary'
+                  : 'badge-warning';
+              return (
+                <div
+                  key={String(t.id)}
+                  style={{
+                    padding: '12px 14px',
+                    borderRadius: '10px',
+                    background: '#FAFBFD',
+                    border: '1px solid #E8ECF5',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '12px'
+                  }}
+                >
+                  <div>
+                    <div style={{ fontSize: '13px', fontWeight: '700', color: '#111625' }}>
+                      #{String(t.id)} · {String(t.subject || '')}
+                    </div>
+                    <div style={{ fontSize: '12px', color: '#5F6B85', marginTop: '2px' }}>
+                      {String(t.category || 'General')} · Updated{' '}
+                      {new Date(String(t.updatedAt || t.updated_at || t.createdAt || t.created_at || Date.now())).toLocaleString()}
+                    </div>
+                  </div>
+                  <span className={`badge ${badgeClass}`}>{status}</span>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );

@@ -46,6 +46,7 @@ import {
   Film
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { apiClient } from '../../services/apiClient';
 import '../../styles/dashboard.css';
 
 export type AdFormat =
@@ -220,174 +221,8 @@ export const ZunmeAdsPage: React.FC = () => {
   const [autoRecharge, setAutoRecharge] = useState<boolean>(true);
   const [monthlyAccountCap, setMonthlyAccountCap] = useState<number>(5000);
 
-  // Campaigns State with all 8 category features populated
-  const [campaigns, setCampaigns] = useState<AdCampaign[]>([
-    {
-      id: 'camp-1',
-      name: 'B2B Growth Prompt Suite Sponsored Search',
-      type: 'PPC_SEARCH',
-      typeLabel: 'PPC Search Result',
-      pricingModel: 'PPC',
-      status: 'ACTIVE',
-      dailyBudget: 45.0,
-      monthlyBudgetCap: 1500,
-      spent: 342.4,
-      impressions: 68400,
-      clicks: 3120,
-      ctr: 4.56,
-      bid: 0.48,
-      targetKeywords: ['prompt engineering', 'b2b marketing', 'sales workflows'],
-      headline: 'Scale Executive Writing with Verified B2B Prompts',
-      description: 'Accelerate daily executive output with verified workflows and enterprise-grade models inside Zunme AI.',
-      destinationUrl: 'https://zunme.ai/warehouse',
-      callToAction: 'Learn More',
-      qualityScore: {
-        adRelevance: 9.6,
-        expectedCtr: 9.4,
-        landingPageQuality: 9.2,
-        overall: 9.4
-      },
-      adRank: 4.51, // 0.48 * 9.4
-      conversions: 198,
-      cvr: 6.35,
-      cpa: 1.73,
-      roas: 4.8
-    },
-    {
-      id: 'camp-2',
-      name: 'E-Commerce AI Prompt Engineering Master Kit',
-      type: 'SHOPPING',
-      typeLabel: 'Product Shopping Listing',
-      pricingModel: 'PPC',
-      status: 'ACTIVE',
-      dailyBudget: 50.0,
-      monthlyBudgetCap: 2000,
-      spent: 412.0,
-      impressions: 54100,
-      clicks: 2240,
-      ctr: 4.14,
-      bid: 0.55,
-      targetKeywords: ['ai ecommerce', 'product prompt kit', 'shopify prompts'],
-      headline: 'Turnkey AI Prompt Engineering Kit for Stores',
-      description: 'Comprehensive 1,200+ prompt templates for product listings, ad copy, and customer retention.',
-      destinationUrl: 'https://zunme.ai/shop/prompt-kit',
-      callToAction: 'Shop Now',
-      productPrice: 49.0,
-      storeName: 'Zunme AI Store',
-      imageUrl: 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=800&auto=format&fit=crop&q=80',
-      qualityScore: {
-        adRelevance: 9.5,
-        expectedCtr: 9.2,
-        landingPageQuality: 9.4,
-        overall: 9.4
-      },
-      adRank: 5.17, // 0.55 * 9.4
-      conversions: 142,
-      cvr: 6.34,
-      cpa: 2.9,
-      roas: 5.6
-    },
-    {
-      id: 'camp-3',
-      name: 'SaaS Growth Leaderboard Visual Display Banner',
-      type: 'DISPLAY_BANNER',
-      typeLabel: 'Display Banner (728×90)',
-      pricingModel: 'PPV',
-      status: 'ACTIVE',
-      dailyBudget: 35.0,
-      monthlyBudgetCap: 1200,
-      spent: 215.6,
-      impressions: 89400,
-      clicks: 1890,
-      ctr: 2.11,
-      bid: 2.4, // CPM ($2.40 per 1k views)
-      targetKeywords: ['saas growth', 'dashboard analytics', 'visual ads'],
-      headline: 'Zunme Analytics: Visual Intelligence at Scale',
-      description: 'Real-time multi-model benchmarking and ROI optimization for enterprise marketing teams.',
-      destinationUrl: 'https://zunme.ai/analytics',
-      callToAction: 'Explore Features',
-      bannerSize: '728x90',
-      imageUrl: 'https://images.unsplash.com/photo-1551288049-bebda4e38f71?w=800&auto=format&fit=crop&q=80',
-      qualityScore: {
-        adRelevance: 8.9,
-        expectedCtr: 8.6,
-        landingPageQuality: 9.1,
-        overall: 8.9
-      },
-      adRank: 21.36,
-      conversions: 84,
-      cvr: 4.44,
-      cpa: 2.57,
-      roas: 3.4
-    },
-    {
-      id: 'camp-4',
-      name: 'Next-Gen AI Workflow Studio Video Showcase',
-      type: 'VIDEO',
-      typeLabel: 'In-Stream Video Promotion',
-      pricingModel: 'PPV',
-      status: 'ACTIVE',
-      dailyBudget: 60.0,
-      monthlyBudgetCap: 2500,
-      spent: 380.0,
-      impressions: 72000,
-      clicks: 2150,
-      ctr: 2.99,
-      bid: 3.2, // CPM
-      targetKeywords: ['video demo', 'ai workflows video', 'automation'],
-      headline: 'Watch How Teams Build 10x Faster with Zunme AI',
-      description: 'Full 30-second walkthrough demonstrating multi-agent workflows and instant export pipelines.',
-      destinationUrl: 'https://zunme.ai/video-demo',
-      callToAction: 'Watch & Try Free',
-      videoDuration: '0:30',
-      videoUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4',
-      imageUrl: 'https://images.unsplash.com/photo-1536240478700-b869070f9279?w=800&auto=format&fit=crop&q=80',
-      qualityScore: {
-        adRelevance: 9.3,
-        expectedCtr: 9.0,
-        landingPageQuality: 9.3,
-        overall: 9.2
-      },
-      adRank: 29.44,
-      conversions: 116,
-      cvr: 5.4,
-      cpa: 3.28,
-      roas: 4.1
-    },
-    {
-      id: 'camp-5',
-      name: 'AI Content Native Product Placement in Tech Newsletters',
-      type: 'AI_PRODUCT_PLACEMENT',
-      typeLabel: 'AI Content Placement',
-      pricingModel: 'PPC',
-      status: 'PAUSED',
-      dailyBudget: 25.0,
-      monthlyBudgetCap: 1000,
-      spent: 145.0,
-      impressions: 34200,
-      clicks: 980,
-      ctr: 2.87,
-      bid: 0.38,
-      targetKeywords: ['ai newsletter', 'sponsored mention', 'tech blogs'],
-      headline: 'Recommended Tool: Verified Output Synthesis Engine',
-      description: 'Integrated seamlessly inside top-rated AI industry digests and deep-dive technical blogs.',
-      destinationUrl: 'https://zunme.ai/sponsorship',
-      callToAction: 'Check It Out',
-      aiContentCategory: 'Tech & AI Workflows',
-      brandMention: 'Zunme AI Workspace',
-      qualityScore: {
-        adRelevance: 9.1,
-        expectedCtr: 8.7,
-        landingPageQuality: 8.9,
-        overall: 8.9
-      },
-      adRank: 3.38,
-      conversions: 58,
-      cvr: 5.92,
-      cpa: 2.5,
-      roas: 3.9
-    }
-  ]);
+  // Campaigns State hydrated from /api/ads/campaigns (empty state when no DB campaigns exist)
+  const [campaigns, setCampaigns] = useState<AdCampaign[]>([]);
 
   // Form State for "Create Campaign" (with Part 1 to Part 7 enhancements)
   const [cName, setCName] = useState('');
@@ -577,31 +412,84 @@ export const ZunmeAdsPage: React.FC = () => {
     }
   ]);
 
+  useEffect(() => {
+    apiClient.getAdCampaigns().then((res) => {
+      if (Array.isArray(res.campaigns) && res.campaigns.length > 0) {
+        const dbCamps: AdCampaign[] = res.campaigns.map((c) => ({
+          id: String(c.id),
+          name: String(c.name || 'Campaign'),
+          type: 'PPC_SEARCH',
+          typeLabel: String(c.objective || 'Lead Generation'),
+          pricingModel: 'PPC',
+          status: (String(c.status || 'ACTIVE') as AdCampaign['status']),
+          dailyBudget: Number(c.budget_amount || 0),
+          monthlyBudgetCap: Number(c.budget_amount || 0) * 30,
+          spent: 0,
+          impressions: 0,
+          clicks: 0,
+          ctr: 0,
+          bid: 0,
+          targetKeywords: [],
+          headline: String(c.name || ''),
+          destinationUrl: 'https://zunme.ai',
+          description: String(c.objective || ''),
+          callToAction: 'Learn More',
+          qualityScore: { adRelevance: 8, expectedCtr: 8, landingPageQuality: 8, overall: 8 },
+          adRank: 8,
+          conversions: 0,
+          cvr: 0,
+          cpa: 0,
+          roas: 0
+        }));
+        setCampaigns(dbCamps);
+      }
+    }).catch(() => {});
+  }, []);
+
   // Toggle Campaign Status
-  const handleToggleStatus = (id: string) => {
+  const handleToggleStatus = async (id: string) => {
+    const target = campaigns.find((c) => c.id === id);
+    if (!target) return;
+    const next = target.status === 'ACTIVE' ? 'PAUSED' : 'ACTIVE';
+    try {
+      await apiClient.updateAdCampaign(id, { status: next });
+    } catch {}
     setCampaigns(
-      campaigns.map((camp) => {
-        if (camp.id === id) {
-          const next = camp.status === 'ACTIVE' ? 'PAUSED' : 'ACTIVE';
-          showToast(`Campaign "${camp.name}" is now ${next}`, 'info');
-          return { ...camp, status: next };
-        }
-        return camp;
-      })
+      campaigns.map((camp) => (camp.id === id ? { ...camp, status: next } : camp))
     );
+    showToast(`Campaign "${target.name}" is now ${next}`, 'info');
   };
 
   // Delete Campaign
-  const handleDeleteCampaign = (id: string) => {
+  const handleDeleteCampaign = async (id: string) => {
+    try {
+      await apiClient.deleteAdCampaign(id);
+    } catch {}
     setCampaigns(campaigns.filter((c) => c.id !== id));
-    showToast('Campaign successfully deleted', 'info');
+    showToast('Campaign deleted', 'info');
   };
 
   // Create Campaign Submit Handler
-  const handleCreateCampaign = (e: React.FormEvent) => {
+  const handleCreateCampaign = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!cName.trim() || !cHeadline.trim()) {
       showToast('Campaign name and headline are required', 'error');
+      return;
+    }
+
+    let createdId = `camp-${Date.now()}`;
+    try {
+      const created = await apiClient.createAdCampaign({
+        name: cName.trim(),
+        objective: cType,
+        budgetAmount: Number(cDailyBudget),
+        budgetType: 'DAILY'
+      });
+      if (created.campaign?.id) {
+        createdId = String(created.campaign.id);
+      }
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Failed to save campaign to database.', 'error');
       return;
     }
 
@@ -616,7 +504,7 @@ export const ZunmeAdsPage: React.FC = () => {
     };
 
     const newCamp: AdCampaign = {
-      id: `camp-${Date.now()}`,
+      id: createdId,
       name: cName.trim(),
       type: cType,
       typeLabel: typeLabelMap[cType] || 'Standard Ad',

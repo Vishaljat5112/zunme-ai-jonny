@@ -73,25 +73,49 @@ export class StoreController {
     let conn;
     try {
       const pool = getPool();
-      const userId = req.user?.id || 'usr_creator';
-      const { items, totalAmount } = req.body;
+      const userId = req.user?.id;
+      if (!userId) {
+        return res.status(401).json({ success: false, error: 'Authentication required.' });
+      }
+      const { items } = req.body;
 
       if (!items || !Array.isArray(items) || items.length === 0) {
         return res.status(400).json({ success: false, error: 'Cart must contain valid items.' });
       }
 
-      const orderId = 'ord_' + crypto.randomBytes(6).toString('hex');
-      const total = Math.max(Number(totalAmount || 0), 1.00);
-
       conn = await pool.getConnection();
       await conn.beginTransaction();
+
+      // Authoritative server-side pricing lookup from store_products
+      let computedTotal = 0;
+      let totalQty = 0;
+      for (const item of items) {
+        const productId = item?.productId || item?.id;
+        const qty = Number(item?.quantity ?? 1);
+        if (!productId || !Number.isInteger(qty) || qty < 1 || qty > 100) {
+          await conn.rollback();
+          conn.release();
+          return res.status(400).json({ success: false, error: 'Each cart item must include a valid productId and integer quantity (1-100).' });
+        }
+        const [pRows] = await conn.query('SELECT price FROM store_products WHERE id = ? LIMIT 1', [productId]);
+        if (pRows.length === 0) {
+          await conn.rollback();
+          conn.release();
+          return res.status(400).json({ success: false, error: `Unknown store product: ${productId}` });
+        }
+        computedTotal += Number(pRows[0].price) * qty;
+        totalQty += qty;
+      }
+
+      const orderId = 'ord_' + crypto.randomBytes(6).toString('hex');
+      const total = Number(computedTotal.toFixed(2));
 
       // Orders are initialized as PENDING and UNPAID with transactional safety.
       // Payment status is NEVER blindly trusted from frontend payload.
       await conn.query(
         `INSERT INTO store_orders (id, user_id, total_amount, status, payment_status, items_count)
          VALUES (?, ?, ?, 'PENDING', 'UNPAID', ?)`,
-        [orderId, userId, total, items.length]
+        [orderId, userId, total, totalQty]
       );
 
       await conn.commit();
@@ -157,6 +181,16 @@ export class StoreController {
         return res.status(403).json({ success: false, error: 'Unauthorized to modify this order.' });
       }
 
+      // Require configured payment gateway before marking any order PAID
+      if (!process.env.STRIPE_SECRET_KEY) {
+        await conn.rollback();
+        conn.release();
+        return res.status(503).json({
+          success: false,
+          error: 'Payment gateway is not configured; cannot confirm payment.'
+        });
+      }
+
       // Prevent duplicate payment processing
       if (order.payment_status === 'PAID') {
         await conn.rollback();
@@ -170,13 +204,87 @@ export class StoreController {
         });
       }
 
-      // Update to COMPLETED and PAID
-      await conn.query(
+      // Require verified Stripe PaymentIntent matching order amount and currency
+      if (!paymentRef || typeof paymentRef !== 'string' || !paymentRef.startsWith('pi_')) {
+        await conn.rollback();
+        conn.release();
+        return res.status(400).json({
+          success: false,
+          error: 'Valid provider paymentRef (Stripe PaymentIntent ID) is required.'
+        });
+      }
+
+      let stripeIntent;
+      try {
+        const stripeRes = await fetch(
+          `https://api.stripe.com/v1/payment_intents/${encodeURIComponent(paymentRef)}`,
+          {
+            headers: {
+              Authorization: `Bearer ${process.env.STRIPE_SECRET_KEY}`
+            }
+          }
+        );
+        stripeIntent = await stripeRes.json();
+        if (!stripeRes.ok) {
+          await conn.rollback();
+          conn.release();
+          return res.status(402).json({
+            success: false,
+            error: stripeIntent?.error?.message || 'Stripe payment verification failed.'
+          });
+        }
+      } catch (verifyErr) {
+        await conn.rollback();
+        conn.release();
+        return res.status(502).json({
+          success: false,
+          error: 'Unable to reach Stripe to verify payment.'
+        });
+      }
+
+      const expectedCents = Math.round(Number(order.total_amount) * 100);
+      const intentStatus = stripeIntent?.status;
+      const intentAmount = Number(stripeIntent?.amount_received ?? 0);
+      const intentCurrency = String(stripeIntent?.currency || '').toLowerCase();
+      const metaOrderId = String(stripeIntent?.metadata?.orderId || '');
+      const metaUserId = String(stripeIntent?.metadata?.userId || '');
+
+      if (metaOrderId !== String(id) || metaUserId !== String(order.user_id)) {
+        await conn.rollback();
+        conn.release();
+        return res.status(402).json({
+          success: false,
+          error: 'Stripe PaymentIntent is not bound to this order and customer.'
+        });
+      }
+
+      if (intentStatus !== 'succeeded' || intentAmount !== expectedCents || intentCurrency !== 'usd') {
+        await conn.rollback();
+        conn.release();
+        return res.status(402).json({
+          success: false,
+          error: 'Stripe payment is not settled for the exact order amount and currency.'
+        });
+      }
+
+      // Atomic idempotent update to COMPLETED and PAID
+      const [upd] = await conn.query(
         `UPDATE store_orders
          SET status = 'COMPLETED', payment_status = 'PAID'
-         WHERE id = ?`,
+         WHERE id = ? AND payment_status != 'PAID'`,
         [id]
       );
+      if (upd.affectedRows === 0) {
+        await conn.rollback();
+        conn.release();
+        return res.status(200).json({
+          success: true,
+          orderId: id,
+          status: order.status,
+          paymentStatus: 'PAID',
+          message: 'Order was already previously verified as paid.'
+        });
+      }
 
       await conn.commit();
       conn.release();

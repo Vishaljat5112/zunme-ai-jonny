@@ -55,8 +55,9 @@ export class AdsController {
   static async getCampaign(req, res) {
     try {
       const pool = getPool();
+      const userId = req.user?.id;
       const { id } = req.params;
-      const [rows] = await pool.query('SELECT * FROM ad_campaigns WHERE id = ?', [id]);
+      const [rows] = await pool.query('SELECT * FROM ad_campaigns WHERE id = ? AND user_id = ?', [id, userId]);
       if (rows.length === 0) {
         return res.status(404).json({ success: false, error: 'Campaign not found.' });
       }
@@ -73,17 +74,22 @@ export class AdsController {
   static async updateCampaign(req, res) {
     try {
       const pool = getPool();
+      const userId = req.user?.id;
       const { id } = req.params;
       const { name, status, budgetAmount } = req.body;
 
-      await pool.query(
+      const [result] = await pool.query(
         `UPDATE ad_campaigns
          SET name = COALESCE(?, name),
              status = COALESCE(?, status),
              budget_amount = COALESCE(?, budget_amount)
-         WHERE id = ?`,
-        [name, status, budgetAmount, id]
+         WHERE id = ? AND user_id = ?`,
+        [name || null, status || null, budgetAmount !== undefined ? Number(budgetAmount) : null, id, userId]
       );
+
+      if (result.affectedRows === 0) {
+        return res.status(404).json({ success: false, error: 'Campaign not found or unauthorized.' });
+      }
 
       return res.status(200).json({ success: true, id });
     } catch (err) {
@@ -97,8 +103,12 @@ export class AdsController {
   static async deleteCampaign(req, res) {
     try {
       const pool = getPool();
+      const userId = req.user?.id;
       const { id } = req.params;
-      await pool.query('DELETE FROM ad_campaigns WHERE id = ?', [id]);
+      const [result] = await pool.query('DELETE FROM ad_campaigns WHERE id = ? AND user_id = ?', [id, userId]);
+      if (result.affectedRows === 0) {
+        return res.status(404).json({ success: false, error: 'Campaign not found or unauthorized.' });
+      }
       return res.status(200).json({ success: true, id });
     } catch (err) {
       return res.status(500).json({ success: false, error: err.message });

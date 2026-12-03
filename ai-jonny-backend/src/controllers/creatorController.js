@@ -117,8 +117,8 @@ export class CreatorController {
       const userId = req.user?.id || 'usr_creator';
       const [profRows] = await pool.query('SELECT total_earnings, pending_balance FROM creator_profiles WHERE user_id = ?', [userId]);
 
-      const totalEarnings = profRows[0]?.total_earnings || '4260.00';
-      const pendingBalance = profRows[0]?.pending_balance || '850.00';
+      const totalEarnings = profRows[0]?.total_earnings ?? '0.00';
+      const pendingBalance = profRows[0]?.pending_balance ?? '0.00';
 
       return res.status(200).json({
         success: true,
@@ -150,21 +150,54 @@ export class CreatorController {
   }
 
   static async requestPayout(req, res) {
+    let conn;
     try {
       const pool = getPool();
-      const userId = req.user?.id || 'usr_creator';
+      const userId = req.user?.id;
+      if (!userId) {
+        return res.status(401).json({ success: false, error: 'Authentication required.' });
+      }
       const { amount, payoutMethod } = req.body;
+      const numericAmount = Number(amount);
 
-      if (!amount || Number(amount) <= 0) {
+      if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
         return res.status(400).json({ success: false, error: 'Valid payout amount required.' });
       }
 
+      conn = await pool.getConnection();
+      await conn.beginTransaction();
+
+      // Lock creator profile row so concurrent payout requests serialize cleanly
+      const [profRows] = await conn.query(
+        'SELECT pending_balance FROM creator_profiles WHERE user_id = ? FOR UPDATE',
+        [userId]
+      );
+      const [poRows] = await conn.query(
+        "SELECT COALESCE(SUM(amount), 0) AS totalPending FROM creator_payouts WHERE creator_id = ? AND status IN ('PENDING', 'APPROVED') FOR UPDATE",
+        [userId]
+      );
+      const profileBalance = Number(profRows[0]?.pending_balance ?? 0);
+      const alreadyRequested = Number(poRows[0]?.totalPending || 0);
+      const availableBalance = Math.max(0, Number((profileBalance - alreadyRequested).toFixed(2)));
+
+      if (numericAmount > availableBalance) {
+        await conn.rollback();
+        conn.release();
+        return res.status(400).json({
+          success: false,
+          error: `Requested payout ($${numericAmount.toFixed(2)}) exceeds available verified balance ($${availableBalance.toFixed(2)}).`
+        });
+      }
+
       const id = 'po_' + crypto.randomBytes(6).toString('hex');
-      await pool.query(
+      await conn.query(
         `INSERT INTO creator_payouts (id, creator_id, amount, status, payout_method)
          VALUES (?, ?, ?, 'PENDING', ?)`,
-        [id, userId, Number(amount), payoutMethod || 'Direct Bank / ACH']
+        [id, userId, numericAmount, payoutMethod || 'Direct Bank / ACH']
       );
+
+      await conn.commit();
+      conn.release();
 
       return res.status(201).json({
         success: true,
@@ -172,6 +205,9 @@ export class CreatorController {
         message: 'Payout request dispatched. Status: PENDING review by operations.'
       });
     } catch (err) {
+      if (conn) {
+        try { await conn.rollback(); conn.release(); } catch {}
+      }
       return res.status(500).json({ success: false, error: err.message });
     }
   }

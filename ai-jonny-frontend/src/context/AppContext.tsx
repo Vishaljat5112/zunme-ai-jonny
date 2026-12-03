@@ -80,7 +80,7 @@ interface AppContextType {
   saveToLibrary: (item: Omit<SavedLibraryItem, 'id' | 'createdAt'>) => Promise<boolean>;
   updateLibraryItem: (
     id: string,
-    updates: Partial<Pick<SavedLibraryItem, 'title' | 'content' | 'previewText' | 'folderId' | 'tags'>>
+    updates: Partial<Pick<SavedLibraryItem, 'title' | 'content' | 'previewText' | 'folderId' | 'tags' | 'sourceMetadata'>>
   ) => Promise<boolean>;
   deleteFromLibrary: (id: string) => Promise<boolean>;
   createLibraryFolder: (name: string, color?: string) => Promise<LibraryFolderItem | null>;
@@ -1293,7 +1293,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const updateLibraryItem = async (
     id: string,
-    updates: Partial<Pick<SavedLibraryItem, 'title' | 'content' | 'previewText' | 'folderId' | 'tags'>>
+    updates: Partial<Pick<SavedLibraryItem, 'title' | 'content' | 'previewText' | 'folderId' | 'tags' | 'sourceMetadata'>>
   ): Promise<boolean> => {
     if (!user) {
       showToast('Please sign in to edit Library items', 'warning');

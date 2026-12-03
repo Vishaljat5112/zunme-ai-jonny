@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   FileText,
   Search,
@@ -14,14 +14,24 @@ import {
   RefreshCw
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { apiClient } from '../../services/apiClient';
 import { AuditLogEntry } from '../../types';
 import '../../styles/dashboard.css';
 
 export const SuperAdminAuditLogsPage: React.FC = () => {
-  const { auditLogs, showToast } = useApp();
+  const { showToast } = useApp();
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'SUCCESS' | 'WARNING' | 'FAILED'>('ALL');
   const [selectedLog, setSelectedLog] = useState<AuditLogEntry | null>(null);
+
+  useEffect(() => {
+    apiClient.getAdminAuditLogs()
+      .then((res) => setAuditLogs((res.auditLogs || []) as unknown as AuditLogEntry[]))
+      .catch((err: unknown) => {
+        showToast(err instanceof Error ? err.message : 'Failed to load audit logs.', 'error');
+      });
+  }, [showToast]);
 
   const filteredLogs = auditLogs.filter((log) => {
     const matchesQuery =

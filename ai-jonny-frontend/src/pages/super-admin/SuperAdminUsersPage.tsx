@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Users,
   Search,
@@ -14,15 +14,43 @@ import {
   AlertCircle
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { apiClient } from '../../services/apiClient';
 import { AdminUser, UserRole } from '../../types';
 import '../../styles/dashboard.css';
 
 export const SuperAdminUsersPage: React.FC = () => {
-  const { adminUsers, toggleUserStatus, showToast } = useApp();
+  const { showToast } = useApp();
+  const [adminUsers, setAdminUsers] = useState<AdminUser[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState<'ALL' | UserRole>('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'SUSPENDED'>('ALL');
   const [selectedUser, setSelectedUser] = useState<AdminUser | null>(null);
+
+  const loadUsers = React.useCallback(async () => {
+    try {
+      const res = await apiClient.getAdminUsers();
+      setAdminUsers((res.users || []) as unknown as AdminUser[]);
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Failed to load users.', 'error');
+    }
+  }, [showToast]);
+
+  useEffect(() => {
+    loadUsers();
+  }, [loadUsers]);
+
+  const toggleUserStatus = async (userId: string) => {
+    const target = adminUsers.find((u) => u.id === userId);
+    if (!target) return;
+    const nextStatus = target.status === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE';
+    try {
+      await apiClient.updateAdminUser(userId, { status: nextStatus });
+      setAdminUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, status: nextStatus } : u)));
+      showToast(`User status updated to ${nextStatus}`, 'success');
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Failed to update status.', 'error');
+    }
+  };
 
   const filteredUsers = adminUsers.filter((u) => {
     const matchesSearch =
@@ -33,9 +61,17 @@ export const SuperAdminUsersPage: React.FC = () => {
     return matchesSearch && matchesRole && matchesStatus;
   });
 
-  const handleRoleChange = (userId: string, newRole: UserRole) => {
-    // In demo state, notify role updated
-    showToast(`Role updated to ${newRole} for user ${userId}`, 'success');
+  const handleRoleChange = async (userId: string, newRole: UserRole) => {
+    try {
+      await apiClient.updateAdminUser(userId, { role: newRole });
+      setAdminUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, role: newRole } : u)));
+      if (selectedUser && selectedUser.id === userId) {
+        setSelectedUser({ ...selectedUser, role: newRole });
+      }
+      showToast(`Role updated to ${newRole} in MySQL`, 'success');
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Failed to update role.', 'error');
+    }
   };
 
   return (

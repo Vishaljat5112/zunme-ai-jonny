@@ -26,6 +26,7 @@ import {
   ChevronRight
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { apiClient } from '../../services/apiClient';
 import './ZunmeStorePage.css';
 
 export type StoreCategoryType = 
@@ -319,6 +320,38 @@ export const ZunmeStorePage: React.FC = () => {
   const [sortBy, setSortBy] = useState<'featured' | 'rating' | 'downloads' | 'price-low' | 'price-high'>('featured');
   const [filterPrice, setFilterPrice] = useState<'all' | 'free' | 'paid'>('all');
   const [activeItemModal, setActiveItemModal] = useState<StoreItem | null>(null);
+  const [dbProducts, setDbProducts] = useState<StoreItem[]>([]);
+  const [isOrdering, setIsOrdering] = useState(false);
+
+  useEffect(() => {
+    apiClient.getStoreProducts()
+      .then((res) => {
+        if (Array.isArray(res.products) && res.products.length > 0) {
+          const mapped: StoreItem[] = res.products.map((p) => ({
+            id: String(p.id),
+            title: String(p.title || ''),
+            category: 'AI Content',
+            description: String(p.description || ''),
+            thumbnail: 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?auto=format&fit=crop&w=600&q=80',
+            author: 'Zunme Store',
+            authorHandle: '@zunme_store',
+            rating: Number(p.rating || 5),
+            reviewsCount: Number(p.reviewsCount || 0),
+            downloads: 0,
+            price: Number(p.price || 0),
+            isFree: Number(p.price || 0) === 0,
+            tags: Array.isArray(p.tags) ? (p.tags as string[]) : [],
+            specs: ['Verified Catalog Product'],
+            demoLicense: 'Standard Commercial',
+            createdAt: String(p.createdAt || new Date().toISOString()).split('T')[0]
+          }));
+          setDbProducts(mapped);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const catalogItems = dbProducts.length > 0 ? dbProducts : SAMPLE_STORE_ITEMS;
 
   // Sync selectedCategory when user clicks sidebar category links
   useEffect(() => {
@@ -326,17 +359,17 @@ export const ZunmeStorePage: React.FC = () => {
   }, [routeCategory]);
 
   const categories: { label: StoreCategoryType; icon: React.ReactNode; count: number }[] = [
-    { label: 'All', icon: <Layers size={15} />, count: SAMPLE_STORE_ITEMS.length },
-    { label: 'AI Content', icon: <Sparkles size={15} />, count: SAMPLE_STORE_ITEMS.filter(i => i.category === 'AI Content').length },
-    { label: 'Animation', icon: <Film size={15} />, count: SAMPLE_STORE_ITEMS.filter(i => i.category === 'Animation').length },
-    { label: 'Cartoon', icon: <Smile size={15} />, count: SAMPLE_STORE_ITEMS.filter(i => i.category === 'Cartoon').length },
-    { label: 'Images / Photos', icon: <ImageIcon size={15} />, count: SAMPLE_STORE_ITEMS.filter(i => i.category === 'Images / Photos').length },
-    { label: 'Videos / AI Videos', icon: <Video size={15} />, count: SAMPLE_STORE_ITEMS.filter(i => i.category === 'Videos / AI Videos').length },
-    { label: 'AI Builder', icon: <Bot size={15} />, count: SAMPLE_STORE_ITEMS.filter(i => i.category === 'AI Builder').length }
+    { label: 'All', icon: <Layers size={15} />, count: catalogItems.length },
+    { label: 'AI Content', icon: <Sparkles size={15} />, count: catalogItems.filter(i => i.category === 'AI Content').length },
+    { label: 'Animation', icon: <Film size={15} />, count: catalogItems.filter(i => i.category === 'Animation').length },
+    { label: 'Cartoon', icon: <Smile size={15} />, count: catalogItems.filter(i => i.category === 'Cartoon').length },
+    { label: 'Images / Photos', icon: <ImageIcon size={15} />, count: catalogItems.filter(i => i.category === 'Images / Photos').length },
+    { label: 'Videos / AI Videos', icon: <Video size={15} />, count: catalogItems.filter(i => i.category === 'Videos / AI Videos').length },
+    { label: 'AI Builder', icon: <Bot size={15} />, count: catalogItems.filter(i => i.category === 'AI Builder').length }
   ];
 
   const filteredItems = useMemo(() => {
-    return SAMPLE_STORE_ITEMS.filter(item => {
+    return catalogItems.filter(item => {
       // Category Filter
       if (selectedCategory !== 'All' && item.category !== selectedCategory) {
         return false;
@@ -761,7 +794,23 @@ export const ZunmeStorePage: React.FC = () => {
                   <button
                     type="button"
                     className="btn btn-primary"
-                    onClick={() => handleDownloadDemo(activeItemModal)}
+                    disabled={isOrdering}
+                    onClick={async () => {
+                      if (!activeItemModal.isFree && dbProducts.some((p) => p.id === activeItemModal.id)) {
+                        setIsOrdering(true);
+                        try {
+                          const ord = await apiClient.createStoreOrder([{ productId: activeItemModal.id, quantity: 1 }]);
+                          showToast(`Order ${ord.orderId} created (${ord.status} / ${ord.paymentStatus}). ${ord.message}`, 'info');
+                          setActiveItemModal(null);
+                        } catch (err: unknown) {
+                          showToast(err instanceof Error ? err.message : 'Please sign in to place a Store order.', 'error');
+                        } finally {
+                          setIsOrdering(false);
+                        }
+                      } else {
+                        handleDownloadDemo(activeItemModal);
+                      }
+                    }}
                   >
                     <Download size={15} />
                     <span>{activeItemModal.isFree ? 'Download Asset' : `Buy & Add to Library ($${activeItemModal.price})`}</span>
