@@ -10,12 +10,14 @@ export class OllamaProvider extends AiProviderInterface {
   constructor(config = {}) {
     super('ollama');
     this.config = config || {};
-    this.baseUrl = (this.config.ollamaBaseUrl || process.env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434').replace(/\/+$/, '');
+    this.baseUrl = (this.config.ollamaBaseUrl || process.env.OLLAMA_BASE_URL || '').replace(/\/+$/, '');
     this.defaultModel = this.config.ollamaDefaultModel || process.env.OLLAMA_DEFAULT_MODEL || 'gemma3:4b';
     this.toolModel = this.config.ollamaToolModel || process.env.OLLAMA_TOOL_MODEL || 'qwen2.5:3b';
 
-    // Warm-up ping to keep default model pre-loaded in VPS RAM (Zero Cold-Start Lag)
-    this._warmupDefaultModel();
+    // Warm-up ping only if Ollama endpoint is explicitly configured
+    if (this.baseUrl) {
+      this._warmupDefaultModel();
+    }
   }
 
   /**
@@ -71,6 +73,14 @@ export class OllamaProvider extends AiProviderInterface {
   }
 
   async checkAvailability() {
+    if (!this.baseUrl) {
+      return {
+        available: false,
+        provider: this.name,
+        models: [],
+        error: 'Ollama service is not configured (OLLAMA_BASE_URL is unset).'
+      };
+    }
     try {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 3000);
@@ -154,6 +164,11 @@ export class OllamaProvider extends AiProviderInterface {
   }
 
   async generateResponse({ model, messages, attachments = [], userMemories = [], webSearch = false, stream = false, onChunk, signal }) {
+    if (!this.baseUrl) {
+      const err = new Error('Ollama AI service is unavailable: OLLAMA_BASE_URL is not configured.');
+      err.status = 503;
+      throw err;
+    }
     let selectedModel = model || this.defaultModel;
 
     // Gracefully map placeholder/mock IDs to the real default model configured on the server

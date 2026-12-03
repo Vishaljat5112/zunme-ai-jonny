@@ -11,7 +11,7 @@ const CACHE_FILE = path.join(DATA_DIR, 'crm_embeddings_cache.json');
 
 export class CrmEmbeddingService {
   constructor(options = {}) {
-    this.baseUrl = (options.baseUrl || config.ai.ollamaBaseUrl || 'http://159.198.65.194:11434').replace(/\/+$/, '');
+    this.baseUrl = (options.baseUrl || config.ai.ollamaBaseUrl || '').replace(/\/+$/, '');
     this.model = options.model || config.rag?.embeddingModel || 'nomic-embed-text';
     this.expectedDim = options.expectedDim || config.rag?.embeddingDim || 768;
     this.timeoutMs = options.timeoutMs || 120000;

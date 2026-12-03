@@ -88,23 +88,19 @@ export class AdminController {
       const pool = getPool();
 
       const [rows] = await pool.query(`
-        SELECT u.id, u.name, u.email, u.plan_badge, u.created_at,
+        SELECT u.id, u.name, u.email, u.plan_badge, u.role, u.created_at,
                COUNT(DISTINCT c.id) as conversationsCount
         FROM users u
         LEFT JOIN conversations c ON c.user_id = u.id
-        GROUP BY u.id, u.name, u.email, u.plan_badge, u.created_at
+        GROUP BY u.id, u.name, u.email, u.plan_badge, u.role, u.created_at
         ORDER BY u.created_at DESC
       `);
 
       const users = rows.map((u) => {
-        const email = (u.email || '').toLowerCase();
         const badge = (u.plan_badge || '').toLowerCase();
-        let role = 'USER';
-        if (badge === 'super admin' || email === 'superadmin@zunme.ai' || email.includes('superadmin')) {
-          role = 'SUPER_ADMIN';
-        } else if (badge === 'admin' || email === 'admin@zunme.ai' || email.includes('admin')) {
-          role = 'ADMIN';
-        }
+        const role = ['USER', 'ADMIN', 'SUPER_ADMIN'].includes((u.role || '').toUpperCase())
+          ? u.role.toUpperCase()
+          : 'USER';
 
         const isSuspended = badge === 'suspended';
 
@@ -139,16 +135,34 @@ export class AdminController {
       const { status, role } = req.body;
       const pool = getPool();
 
-      let targetBadge = 'Pro Member';
-      if (status === 'SUSPENDED') {
-        targetBadge = 'Suspended';
-      } else if (role === 'SUPER_ADMIN') {
-        targetBadge = 'Super Admin';
-      } else if (role === 'ADMIN') {
-        targetBadge = 'Admin';
+      const [existingRows] = await pool.query('SELECT id, role, plan_badge FROM users WHERE id = ?', [id]);
+      if (existingRows.length === 0) {
+        return res.status(404).json({ success: false, error: 'User not found.' });
+      }
+      const existingUser = existingRows[0];
+
+      // Only SUPER_ADMIN can assign/change privileged roles or modify a SUPER_ADMIN account
+      const actorRole = (req.user?.role || 'USER').toUpperCase();
+      if ((role !== undefined || existingUser.role === 'SUPER_ADMIN') && actorRole !== 'SUPER_ADMIN') {
+        return res.status(403).json({
+          success: false,
+          error: 'Only SUPER_ADMIN may modify user roles or Super Admin accounts.'
+        });
       }
 
-      await pool.query('UPDATE users SET plan_badge = ? WHERE id = ?', [targetBadge, id]);
+      const validRoles = ['USER', 'ADMIN', 'SUPER_ADMIN'];
+      const nextRole = role && validRoles.includes(String(role).toUpperCase())
+        ? String(role).toUpperCase()
+        : existingUser.role;
+
+      let targetBadge = existingUser.plan_badge || 'Pro Member';
+      if (status === 'SUSPENDED') {
+        targetBadge = 'Suspended';
+      } else if (status === 'ACTIVE' && targetBadge === 'Suspended') {
+        targetBadge = 'Pro Member';
+      }
+
+      await pool.query('UPDATE users SET plan_badge = ?, role = ? WHERE id = ?', [targetBadge, nextRole, id]);
 
       // Record audit log entry
       try {

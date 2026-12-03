@@ -36,7 +36,13 @@ export class VisionController {
       }
 
       // 2. Query Ollama Vision Model
-      const ollamaUrl = (config.ai.ollamaBaseUrl || 'http://127.0.0.1:11434').replace(/\/+$/, '');
+      const ollamaUrl = (config.ai.ollamaBaseUrl || '').replace(/\/+$/, '');
+      if (!ollamaUrl) {
+        return res.status(503).json({
+          success: false,
+          error: 'Vision AI service is currently unavailable (OLLAMA_BASE_URL not configured).'
+        });
+      }
       const payload = {
         model: visionModel,
         messages: [
