@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   LifeBuoy,
   MessageSquare,
@@ -12,6 +12,7 @@ import {
   X
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { apiClient } from '../../services/apiClient';
 import '../../styles/dashboard.css';
 
 interface SupportTicket {
@@ -64,26 +65,52 @@ const DEFAULT_TICKETS: SupportTicket[] = [
 
 export const AdminSupportModerationPage: React.FC = () => {
   const { showToast } = useApp();
-  const [tickets, setTickets] = useState<SupportTicket[]>(DEFAULT_TICKETS);
+  const [tickets, setTickets] = useState<SupportTicket[]>([]);
   const [selectedTicket, setSelectedTicket] = useState<SupportTicket | null>(null);
   const [replyText, setReplyText] = useState('');
 
-  const handleResolveTicket = (id: string) => {
-    setTickets((prev) =>
-      prev.map((t) => (t.id === id ? { ...t, status: 'RESOLVED' } : t))
-    );
-    showToast(`Ticket ${id} marked as RESOLVED`, 'success');
-    if (selectedTicket?.id === id) {
-      setSelectedTicket(null);
+  useEffect(() => {
+    apiClient.getAdminSupportTickets()
+      .then((res) => {
+        const mapped: SupportTicket[] = (res.tickets || []).map((t) => ({
+          id: String(t.id),
+          userEmail: String(t.user_email || t.userEmail || ''),
+          userName: String(t.user_name || t.userName || 'User'),
+          subject: String(t.subject || ''),
+          category: (String(t.category || 'Technical') as SupportTicket['category']),
+          status: (String(t.status || 'OPEN') as SupportTicket['status']),
+          priority: (String(t.priority || 'Medium') as SupportTicket['priority']),
+          createdAt: String(t.created_at || t.createdAt || new Date().toISOString()),
+          message: String(t.message || '')
+        }));
+        setTickets(mapped);
+      })
+      .catch((err: unknown) => showToast(err instanceof Error ? err.message : 'Failed to load support tickets.', 'error'));
+  }, [showToast]);
+
+  const handleResolveTicket = async (id: string) => {
+    try {
+      await apiClient.updateAdminSupportTicket(id, { status: 'RESOLVED' });
+      setTickets((prev) => prev.map((t) => (t.id === id ? { ...t, status: 'RESOLVED' } : t)));
+      showToast(`Ticket ${id} marked as RESOLVED in MySQL`, 'success');
+      if (selectedTicket?.id === id) {
+        setSelectedTicket(null);
+      }
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Failed to resolve ticket.', 'error');
     }
   };
 
-  const handleSendReply = (e: React.FormEvent) => {
+  const handleSendReply = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!replyText.trim() || !selectedTicket) return;
-    showToast(`Response dispatched to ${selectedTicket.userEmail}`, 'success');
-    handleResolveTicket(selectedTicket.id);
-    setReplyText('');
+    try {
+      await apiClient.addSupportTicketMessage(selectedTicket.id, replyText.trim());
+      await handleResolveTicket(selectedTicket.id);
+      setReplyText('');
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Failed to send reply.', 'error');
+    }
   };
 
   return (

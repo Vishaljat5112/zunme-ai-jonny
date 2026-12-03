@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   BarChart3,
   TrendingUp,
@@ -13,6 +13,7 @@ import {
   FolderX
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { apiClient } from '../../services/apiClient';
 import { exportToCsv } from '../../components/modals/CsvImportModal';
 import '../../styles/dashboard.css';
 
@@ -20,13 +21,25 @@ export const AdminReportsPage: React.FC = () => {
   const { conversations, libraryItems, showToast } = useApp();
   const [selectedRange, setSelectedRange] = useState<'7d' | '30d' | '90d' | 'custom'>('7d');
   const [filterQuery, setFilterQuery] = useState('');
+  const [TELEMETRY_FEATURES, setTelemetryFeatures] = useState<Array<{
+    label: string;
+    percent: number;
+    count: string;
+    color: string;
+    category: string;
+  }>>([]);
 
-  const TELEMETRY_FEATURES = [
-    { label: 'AI Conversational Assistant', percent: 45, count: '14,200 requests', color: '#7C3AED', category: 'Chat' },
-    { label: 'Live Web Search with Verified Citations', percent: 28, count: '8,800 searches', color: '#38BDF8', category: 'Search' },
-    { label: 'AI Content Builders (Studio)', percent: 18, count: '5,600 generations', color: '#10B981', category: 'Studio' },
-    { label: 'Personal Library & Exports', percent: 9, count: '2,800 operations', color: '#F59E0B', category: 'Library' }
-  ];
+  useEffect(() => {
+    apiClient.getAdminReportsOverview()
+      .then((res) => {
+        if (Array.isArray(res.features)) {
+          setTelemetryFeatures(res.features as typeof TELEMETRY_FEATURES);
+        }
+      })
+      .catch((err: unknown) => {
+        showToast(err instanceof Error ? err.message : 'Failed to load telemetry reports.', 'error');
+      });
+  }, [showToast]);
 
   const filteredFeatures = TELEMETRY_FEATURES.filter((f) =>
     selectedRange === 'custom' ? false : f.label.toLowerCase().includes(filterQuery.toLowerCase())

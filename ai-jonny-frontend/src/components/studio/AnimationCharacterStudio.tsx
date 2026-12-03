@@ -17,6 +17,7 @@ import {
   Maximize2
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { aiService } from '../../services/aiService';
 import './StudioStyles.css';
 
 export interface AnimatedCharacterPreset {
@@ -121,30 +122,46 @@ export const AnimationCharacterStudio: React.FC = () => {
     showToast(`Loaded ${preset.name} character animation blueprint`, 'info');
   };
 
-  const handleGenerateAnimation = (e: React.FormEvent) => {
+  const handleGenerateAnimation = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsGenerating(true);
 
-    setTimeout(() => {
-      setIsGenerating(false);
+    try {
+      const res = await aiService.generateCompletion(
+        `Draft an animation character blueprint & intro dialogue for:\nName: ${charName}\nArchetype: ${charArchetype}\nExpression: ${charExpression}\nMotion: ${charMotion}\nOutfit: ${charOutfit}\nFPS: ${charFps}`,
+        {
+          systemPrompt: 'You are a 3D/2D character animation director. Return a concise character tagline and storyboard note. Note: video/3D rendering requires an external GPU renderer.',
+          context: 'ANIMATION_BLUEPRINT'
+        }
+      );
+
+      if (!res.success || !res.content) {
+        throw new Error(res.error || 'AI provider returned empty blueprint.');
+      }
+
       setActiveCharacter({
         id: `char-custom-${Date.now()}`,
         name: charName,
         archetype: charArchetype,
         emoji: charArchetype === '3D Pixar Mascot' ? '🦊' : charArchetype === 'Cyberpunk Sci-Fi' ? '🤖' : charArchetype === '2D Anime' ? '👩‍🎨' : '🦁',
         avatarBg: 'linear-gradient(135deg, #8B5CF6 0%, #6D28D9 100%)',
-        tagline: `Custom ${charArchetype} character with ${charMotion}`,
+        tagline: res.content.slice(0, 180),
         expression: charExpression,
         motion: charMotion,
         fps: charFps,
         outfit: charOutfit
       });
-      showToast(`✨ Generated "${charName}" animation & turnaround sequence!`, 'success');
-    }, 1200);
+      showToast(`Generated "${charName}" character blueprint (3D/video rendering not configured locally).`, 'info');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Animation AI provider and video rendering engine are unavailable.';
+      showToast(msg, 'error');
+    } finally {
+      setIsGenerating(false);
+    }
   };
 
   const handlePublishToStore = () => {
-    showToast(`Published "${activeCharacter.name}" to Zunme Store (Animation & Cartoon Category)! Eligible for 80% creator revenue sharing.`, 'success');
+    showToast('Zunme Store publishing is not connected yet (planned for Batch 5). Use Save to Library to persist your character blueprint.', 'warning');
   };
 
   const handleSaveToLibrary = () => {

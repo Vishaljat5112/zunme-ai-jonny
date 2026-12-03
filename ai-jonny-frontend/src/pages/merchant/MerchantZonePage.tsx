@@ -32,6 +32,7 @@ import {
   Link2
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { apiClient } from '../../services/apiClient';
 import './MerchantZonePage.css';
 
 export interface MerchantProduct {
@@ -48,79 +49,6 @@ export interface MerchantProduct {
   description: string;
   createdAt: string;
 }
-
-const INITIAL_MERCHANT_PRODUCTS: MerchantProduct[] = [
-  {
-    id: 'prod-101',
-    sku: 'ZUN-AIC-001',
-    title: 'Enterprise B2B Lead-Gen & Copywriting Pack',
-    category: 'AI Content',
-    price: 29.0,
-    inventory: 999,
-    status: 'ACTIVE_BOOSTED',
-    views: 8420,
-    sales: 142,
-    imageUrl: 'https://images.unsplash.com/photo-1455849318743-b2233052fcff?auto=format&fit=crop&w=300&q=80',
-    description: '45-module prompt framework for executive thought leadership and cold outbound sequences.',
-    createdAt: '2026-09-15'
-  },
-  {
-    id: 'prod-102',
-    sku: 'ZUN-ANM-002',
-    title: 'Cyberpunk Tech HUD & UI Motion Graphic Assets',
-    category: 'Animation',
-    price: 39.0,
-    inventory: 999,
-    status: 'ACTIVE_ORGANIC',
-    views: 3120,
-    sales: 48,
-    imageUrl: 'https://images.unsplash.com/photo-1550745165-9bc0b252726f?auto=format&fit=crop&w=300&q=80',
-    description: 'Futuristic sci-fi heads-up display motion graphics with alpha channel transparency.',
-    createdAt: '2026-08-20'
-  },
-  {
-    id: 'prod-103',
-    sku: 'ZUN-IMG-003',
-    title: 'Hyper-Realistic Studio Product Podiums & Backdrops',
-    category: 'Images / Photos',
-    price: 35.0,
-    inventory: 999,
-    status: 'ACTIVE_BOOSTED',
-    views: 12400,
-    sales: 230,
-    imageUrl: 'https://images.unsplash.com/photo-1618221195710-dd6b41faaea6?auto=format&fit=crop&w=300&q=80',
-    description: '8K photorealistic marble and minimalist podium environments tailored for e-commerce mockups.',
-    createdAt: '2026-07-29'
-  },
-  {
-    id: 'prod-104',
-    sku: 'ZUN-BLD-004',
-    title: 'Autonomous Competitor Price Scraper & Alert Agent',
-    category: 'AI Builder',
-    price: 59.0,
-    inventory: 999,
-    status: 'ACTIVE_ORGANIC',
-    views: 4890,
-    sales: 85,
-    imageUrl: 'https://images.unsplash.com/photo-1526374965328-7f61d4dc18c5?auto=format&fit=crop&w=300&q=80',
-    description: 'Autonomous agent that monitors competitor prices and triggers instant price-drop webhook notifications.',
-    createdAt: '2026-09-05'
-  },
-  {
-    id: 'prod-105',
-    sku: 'ZUN-CRT-005',
-    title: 'Friendly Tech Mascot 3D Cartoon Expressions',
-    category: 'Cartoon',
-    price: 0,
-    inventory: 999,
-    status: 'ACTIVE_ORGANIC',
-    views: 6200,
-    sales: 410,
-    imageUrl: 'https://images.unsplash.com/photo-1534447677768-be436bb09401?auto=format&fit=crop&w=300&q=80',
-    description: 'Free onboarding mascot expressions with Blender project files and transparent PNGs.',
-    createdAt: '2026-09-18'
-  }
-];
 
 export const MerchantZonePage: React.FC = () => {
   const { showToast } = useApp();
@@ -143,7 +71,7 @@ export const MerchantZonePage: React.FC = () => {
     }
   }, [section]);
 
-  const [products, setProducts] = useState<MerchantProduct[]>(INITIAL_MERCHANT_PRODUCTS);
+  const [products, setProducts] = useState<MerchantProduct[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [filterCategory, setFilterCategory] = useState<string>('All');
   const [filterStatus, setFilterStatus] = useState<string>('All');
@@ -182,15 +110,22 @@ export const MerchantZonePage: React.FC = () => {
     description: 'description_html'
   });
 
-  // Shopify Integration State
-  const [shopifyConnected, setShopifyConnected] = useState<boolean>(true);
-  const [shopifyStoreDomain, setShopifyStoreDomain] = useState<string>('fashion-atelier.myshopify.com');
-  const [shopifyApiKey, setShopifyApiKey] = useState<string>('shpat_7a8f9b2c3d4e5f6g');
+  // Shopify Integration State (no hardcoded credentials)
+  const [shopifyConnected, setShopifyConnected] = useState<boolean>(false);
+  const [shopifyStoreDomain, setShopifyStoreDomain] = useState<string>('');
+  const [shopifyApiKey, setShopifyApiKey] = useState<string>('');
   const [shopifyConnecting, setShopifyConnecting] = useState<boolean>(false);
   const [shopifySyncing, setShopifySyncing] = useState<boolean>(false);
-  const [shopifyAutoSync, setShopifyAutoSync] = useState<boolean>(true);
-  const [shopifyLastSyncTime, setShopifyLastSyncTime] = useState<string>('2 minutes ago');
-  const [shopifyProductsCount, setShopifyProductsCount] = useState<number>(140);
+  const [merchantProfile, setMerchantProfile] = useState<Record<string, unknown> | null>(null);
+  const [merchantTransactions, setMerchantTransactions] = useState<Array<Record<string, unknown>>>([]);
+
+  useEffect(() => {
+    apiClient.getMerchantProfile().then((r) => setMerchantProfile(r.profile || null)).catch(() => {});
+    apiClient.getMerchantTransactions().then((r) => setMerchantTransactions(r.transactions || [])).catch(() => {});
+  }, []);
+  const [shopifyAutoSync, setShopifyAutoSync] = useState<boolean>(false);
+  const [shopifyLastSyncTime, setShopifyLastSyncTime] = useState<string>('Never');
+  const [shopifyProductsCount, setShopifyProductsCount] = useState<number>(0);
 
   const filteredProducts = useMemo(() => {
     return products.filter(p => {
@@ -294,39 +229,11 @@ export const MerchantZonePage: React.FC = () => {
   };
 
   const handleSelectFeedFile = () => {
-    setFeedUploading(true);
-    setTimeout(() => {
-      setFeedUploading(false);
-      setFeedUploadedFileName('fashion_catalog_march_2026.csv');
-      setFeedDetectedRows(28);
-      setFeedStep(2);
-      showToast('File parsed: 28 items detected. Please review and confirm column mappings.', 'info');
-    }, 600);
+    showToast('Automated CSV feed ingestion is not connected to a backend parser yet.', 'info');
   };
 
   const handleConfirmMappingAndImport = () => {
-    setFeedUploading(true);
-    setTimeout(() => {
-      setFeedUploading(false);
-      setFeedStep(3);
-      setFeedParsedCount(feedDetectedRows);
-      const newImportedProduct: MerchantProduct = {
-        id: `prod-imp-${Date.now()}`,
-        sku: 'IMP-CAT-028',
-        title: 'Nordic Digital Media & Asset Collection (Imported from Feed)',
-        category: 'AI Content',
-        price: 34.0,
-        inventory: 150,
-        status: 'ACTIVE_ORGANIC',
-        views: 0,
-        sales: 0,
-        imageUrl: 'https://images.unsplash.com/photo-1507679799987-c73779587ccf?auto=format&fit=crop&w=300&q=80',
-        description: 'Batch imported via CSV feed with verified column mappings: Title, Price, SKU, and Category.',
-        createdAt: new Date().toISOString().split('T')[0]
-      };
-      setProducts(prev => [newImportedProduct, ...prev]);
-      showToast(`Success! ${feedDetectedRows} items verified and added to active catalog.`, 'success');
-    }, 900);
+    showToast('Feed import requires a configured backend catalog ingestion endpoint.', 'info');
   };
 
   const handleConnectShopify = () => {
@@ -334,23 +241,11 @@ export const MerchantZonePage: React.FC = () => {
       showToast('Please enter your Shopify store domain.', 'error');
       return;
     }
-    setShopifyConnecting(true);
-    setTimeout(() => {
-      setShopifyConnecting(false);
-      setShopifyConnected(true);
-      setShopifyProductsCount(140);
-      setShopifyLastSyncTime('Just now');
-      showToast(`Connected to ${shopifyStoreDomain}! 140 products imported.`, 'success');
-    }, 1200);
+    showToast('Shopify OAuth & Admin API integration is not configured in this environment.', 'warning');
   };
 
   const handleSyncShopifyNow = () => {
-    setShopifySyncing(true);
-    setTimeout(() => {
-      setShopifySyncing(false);
-      setShopifyLastSyncTime('Just now');
-      showToast(`Shopify sync complete: ${shopifyProductsCount} products up to date.`, 'success');
-    }, 1000);
+    showToast('Shopify store is not connected; live sync unavailable.', 'info');
   };
 
   const handleDisconnectShopify = () => {
@@ -359,12 +254,7 @@ export const MerchantZonePage: React.FC = () => {
   };
 
   const handleSimulateFeedUpload = () => {
-    setFeedUploading(true);
-    setTimeout(() => {
-      setFeedUploading(false);
-      setFeedParsedCount(28);
-      showToast('Product feed parsed: 28 items verified against Zunme Store schema.', 'success');
-    }, 1200);
+    showToast('Automated feed upload is not configured in this environment.', 'info');
   };
 
   return (

@@ -50,8 +50,17 @@ export class AdminController {
       const totalIntegrations = Number(integRows[0]?.totalIntegrations || 0);
       const activeIntegrations = Number(integRows[0]?.activeIntegrations || 0);
 
-      // Dynamic calculated MRR based on active paid accounts
-      const estimatedMRR = Math.max(totalUsers * 49, 1420);
+      // Dynamic calculated MRR from active user subscriptions (no fabricated baseline)
+      let estimatedMRR = 0;
+      try {
+        const [mrrRows] = await pool.query(`
+          SELECT COALESCE(SUM(p.price), 0) AS mrr
+          FROM user_subscriptions us
+          JOIN pricing_plans p ON us.plan_id = p.id
+          WHERE us.status = 'ACTIVE'
+        `);
+        estimatedMRR = Number(mrrRows[0]?.mrr || 0);
+      } catch {}
 
       return res.status(200).json({
         success: true,
@@ -88,23 +97,31 @@ export class AdminController {
       const pool = getPool();
 
       const [rows] = await pool.query(`
-        SELECT u.id, u.name, u.email, u.plan_badge, u.created_at,
+        SELECT u.id, u.name, u.email, u.plan_badge, u.role, u.created_at,
                COUNT(DISTINCT c.id) as conversationsCount
         FROM users u
         LEFT JOIN conversations c ON c.user_id = u.id
-        GROUP BY u.id, u.name, u.email, u.plan_badge, u.created_at
+        GROUP BY u.id, u.name, u.email, u.plan_badge, u.role, u.created_at
         ORDER BY u.created_at DESC
       `);
 
-      const users = rows.map((u) => {
-        const email = (u.email || '').toLowerCase();
-        const badge = (u.plan_badge || '').toLowerCase();
-        let role = 'USER';
-        if (badge === 'super admin' || email === 'superadmin@zunme.ai' || email.includes('superadmin')) {
-          role = 'SUPER_ADMIN';
-        } else if (badge === 'admin' || email === 'admin@zunme.ai' || email.includes('admin')) {
-          role = 'ADMIN';
+      const savedCountByUser = new Map();
+      try {
+        const [libCounts] = await pool.query(`
+          SELECT user_id, COUNT(*) as cnt
+          FROM library_items
+          GROUP BY user_id
+        `);
+        for (const row of libCounts) {
+          savedCountByUser.set(String(row.user_id), Number(row.cnt || 0));
         }
+      } catch {}
+
+      const users = rows.map((u) => {
+        const badge = (u.plan_badge || '').toLowerCase();
+        const role = ['USER', 'ADMIN', 'SUPER_ADMIN'].includes((u.role || '').toUpperCase())
+          ? u.role.toUpperCase()
+          : 'USER';
 
         const isSuspended = badge === 'suspended';
 
@@ -118,7 +135,7 @@ export class AdminController {
             ? new Date(u.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
             : 'Nov 2026',
           conversationsCount: Number(u.conversationsCount || 0),
-          savedItemsCount: Math.floor(Math.random() * 8) + 1
+          savedItemsCount: savedCountByUser.get(String(u.id)) || 0
         };
       });
 
@@ -139,16 +156,34 @@ export class AdminController {
       const { status, role } = req.body;
       const pool = getPool();
 
-      let targetBadge = 'Pro Member';
-      if (status === 'SUSPENDED') {
-        targetBadge = 'Suspended';
-      } else if (role === 'SUPER_ADMIN') {
-        targetBadge = 'Super Admin';
-      } else if (role === 'ADMIN') {
-        targetBadge = 'Admin';
+      const [existingRows] = await pool.query('SELECT id, role, plan_badge FROM users WHERE id = ?', [id]);
+      if (existingRows.length === 0) {
+        return res.status(404).json({ success: false, error: 'User not found.' });
+      }
+      const existingUser = existingRows[0];
+
+      // Only SUPER_ADMIN can assign/change privileged roles or modify a SUPER_ADMIN account
+      const actorRole = (req.user?.role || 'USER').toUpperCase();
+      if ((role !== undefined || existingUser.role === 'SUPER_ADMIN') && actorRole !== 'SUPER_ADMIN') {
+        return res.status(403).json({
+          success: false,
+          error: 'Only SUPER_ADMIN may modify user roles or Super Admin accounts.'
+        });
       }
 
-      await pool.query('UPDATE users SET plan_badge = ? WHERE id = ?', [targetBadge, id]);
+      const validRoles = ['USER', 'ADMIN', 'SUPER_ADMIN'];
+      const nextRole = role && validRoles.includes(String(role).toUpperCase())
+        ? String(role).toUpperCase()
+        : existingUser.role;
+
+      let targetBadge = existingUser.plan_badge || 'Pro Member';
+      if (status === 'SUSPENDED') {
+        targetBadge = 'Suspended';
+      } else if (status === 'ACTIVE' && targetBadge === 'Suspended') {
+        targetBadge = 'Pro Member';
+      }
+
+      await pool.query('UPDATE users SET plan_badge = ?, role = ? WHERE id = ?', [targetBadge, nextRole, id]);
 
       // Record audit log entry
       try {
@@ -191,53 +226,20 @@ export class AdminController {
         LIMIT 50
       `);
 
-      // Baseline standard activity events
-      const baselineLogs = [
-        {
-          id: 'log_seed_1',
-          actor: 'superadmin@zunme.ai',
-          role: 'SUPER_ADMIN',
-          action: 'SECURITY_RBAC_POLICY_APPLIED',
-          resource: 'Enterprise Governance Core',
-          ipAddress: '192.168.1.1',
-          timestamp: new Date(Date.now() - 1000 * 60 * 12).toISOString(),
-          status: 'SUCCESS'
-        },
-        {
-          id: 'log_seed_2',
-          actor: 'admin@zunme.ai',
-          role: 'ADMIN',
-          action: 'CONNECTOR_HEALTH_VALIDATION',
-          resource: 'CRM nErgy Enterprise Bridge',
-          ipAddress: '192.168.1.10',
-          timestamp: new Date(Date.now() - 1000 * 60 * 45).toISOString(),
-          status: 'SUCCESS'
-        },
-        {
-          id: 'log_seed_3',
-          actor: 'superadmin@zunme.ai',
-          role: 'SUPER_ADMIN',
-          action: 'DATABASE_CLUSTER_TELEMETRY_SYNC',
-          resource: 'MySQL zumni_ai Cluster',
-          ipAddress: '127.0.0.1',
-          timestamp: new Date(Date.now() - 1000 * 60 * 120).toISOString(),
-          status: 'SUCCESS'
-        },
-        {
-          id: 'log_seed_4',
-          actor: 'admin@zunme.ai',
-          role: 'ADMIN',
-          action: 'SYSTEM_DIAGNOSTICS_RUN',
-          resource: 'Vite Proxy Gateway',
-          ipAddress: '127.0.0.1',
-          timestamp: new Date(Date.now() - 1000 * 60 * 240).toISOString(),
-          status: 'SUCCESS'
-        }
-      ];
+      let settingsRows = [];
+      try {
+        const [sRows] = await pool.query(`
+          SELECT id, actor, role, action, resource, ip_address, status, created_at
+          FROM settings_audit_logs
+          ORDER BY created_at DESC
+          LIMIT 50
+        `);
+        settingsRows = sRows || [];
+      } catch {}
 
       const dbLogs = (rows || []).map((r) => ({
         id: r.id,
-        actor: r.user_id || 'superadmin@zunme.ai',
+        actor: r.user_id || 'admin',
         role: (r.user_id && r.user_id.includes('superadmin')) ? 'SUPER_ADMIN' : 'ADMIN',
         action: r.event_type || 'SYSTEM_ACTION',
         resource: r.software_id || 'Platform Core',
@@ -246,7 +248,20 @@ export class AdminController {
         status: 'SUCCESS'
       }));
 
-      const combined = [...dbLogs, ...baselineLogs].slice(0, 50);
+      const settLogs = settingsRows.map((s) => ({
+        id: s.id,
+        actor: s.actor || 'SuperAdmin',
+        role: s.role || 'SUPER_ADMIN',
+        action: s.action || 'SETTINGS_UPDATE',
+        resource: s.resource || 'platform_settings',
+        ipAddress: s.ip_address || '127.0.0.1',
+        timestamp: s.created_at || new Date().toISOString(),
+        status: s.status || 'SUCCESS'
+      }));
+
+      const combined = [...settLogs, ...dbLogs]
+        .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
+        .slice(0, 50);
 
       return res.status(200).json({ success: true, auditLogs: combined });
     } catch (err) {

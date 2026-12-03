@@ -14,6 +14,7 @@ import {
   Tv
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { aiService } from '../../services/aiService';
 import './StudioStyles.css';
 
 export interface ScriptScene {
@@ -89,7 +90,7 @@ export const VideoScriptStudio: React.FC = () => {
   const [script, setScript] = useState<GeneratedVideoScript>(DEFAULT_SCRIPT);
   const [copiedScript, setCopiedScript] = useState(false);
 
-  const handleGenerateScript = (e: React.FormEvent) => {
+  const handleGenerateScript = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!topic.trim()) {
       showToast('Please provide a video topic or concept', 'warning');
@@ -97,73 +98,17 @@ export const VideoScriptStudio: React.FC = () => {
     }
 
     setIsGenerating(true);
-    showToast('Synthesizing structured video scenes...', 'info');
+    try {
+      const res = await aiService.generateCompletion(
+        `Create a structured ${duration} ${platform} video script on: "${topic.trim()}".\nHook Style: ${hookStyle}.\nDivide into 3-4 scenes with timestamps, B-Roll Visual, Voiceover, and On-Screen Text.`,
+        {
+          systemPrompt: 'You are Zunme Video Script Producer. Output concise, production-ready video scenes.',
+          context: 'VIDEO_SCRIPT'
+        }
+      );
 
-    setTimeout(() => {
-      let generatedScenes: ScriptScene[] = [];
-
-      if (duration === '30s') {
-        generatedScenes = [
-          {
-            id: `sc-${Date.now()}-1`,
-            sceneNumber: 1,
-            timestamp: '0:00 - 0:05',
-            bRollVisual: 'Bold typographic flash on screen with ambient sunset purple flare.',
-            voiceover: `"Stop scrolling if you create content with AI. 99% of people are using ChatGPT completely wrong."`,
-            onScreenText: '⚠️ STOP SCROLLING'
-          },
-          {
-            id: `sc-${Date.now()}-2`,
-            sceneNumber: 2,
-            timestamp: '0:05 - 0:22',
-            bRollVisual: 'Rapid 3-step screen grab showing prompt -> verified sources -> exportable blueprint.',
-            voiceover: `"Here is the exact 3-step prompt chain you need for high-converting hooks without sounding robotic."`,
-            onScreenText: '💡 The 3-Step Chain'
-          },
-          {
-            id: `sc-${Date.now()}-3`,
-            sceneNumber: 3,
-            timestamp: '0:22 - 0:30',
-            bRollVisual: 'Creator smiling with clear gesture toward comment section.',
-            voiceover: `"Save this video right now before you lose it, and check the caption for the free template."`,
-            onScreenText: '📌 Save For Later'
-          }
-        ];
-      } else {
-        generatedScenes = [
-          {
-            id: `sc-${Date.now()}-1`,
-            sceneNumber: 1,
-            timestamp: '0:00 - 0:15',
-            bRollVisual: 'High-contrast cinematic b-roll with subtle glitch text transition.',
-            voiceover: `"Here is the brutal truth about ${topic}: what worked last year will quietly bankrupt your attention this year."`,
-            onScreenText: `🎯 ${hookStyle.toUpperCase()}`
-          },
-          {
-            id: `sc-${Date.now()}-2`,
-            sceneNumber: 2,
-            timestamp: '0:15 - 1:15',
-            bRollVisual: 'Data chart animation showing 300% velocity improvement with connected workspaces.',
-            voiceover: `"When you decouple research from drafting, your creative cognitive load drops to zero. That is why unified platforms are taking over."`,
-            onScreenText: '📊 The Velocity Multiplier'
-          },
-          {
-            id: `sc-${Date.now()}-3`,
-            sceneNumber: 3,
-            timestamp: '1:15 - 2:30',
-            bRollVisual: 'Live screencast of prompt instructions generating 3 customized variants in real time.',
-            voiceover: `"Let us break down the exact execution framework step-by-step so you can replicate this in your own workspace today."`,
-            onScreenText: '⚡ Step-by-Step Blueprint'
-          },
-          {
-            id: `sc-${Date.now()}-4`,
-            sceneNumber: 4,
-            timestamp: '2:30 - 3:00',
-            bRollVisual: 'Clean end card with logo and next-video suggestion tile.',
-            voiceover: `"Drop your biggest bottleneck in the comments, and subscribe for weekly autonomous AI playbooks."`,
-            onScreenText: '🔔 Subscribe for More'
-          }
-        ];
+      if (!res.success || !res.content) {
+        throw new Error(res.error || 'AI provider returned empty script.');
       }
 
       const newScript: GeneratedVideoScript = {
@@ -172,14 +117,27 @@ export const VideoScriptStudio: React.FC = () => {
         platform,
         duration,
         hookStyle,
-        scenes: generatedScenes,
+        scenes: [
+          {
+            id: `sc-${Date.now()}-1`,
+            sceneNumber: 1,
+            timestamp: `0:00 - ${duration}`,
+            bRollVisual: `${platform} (${hookStyle})`,
+            voiceover: res.content,
+            onScreenText: topic.trim().slice(0, 40)
+          }
+        ],
         createdAt: new Date().toISOString().split('T')[0]
       };
 
       setScript(newScript);
+      showToast('Video script generated via Zunme AI!', 'success');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'AI provider unavailable for video script generation.';
+      showToast(msg, 'error');
+    } finally {
       setIsGenerating(false);
-      showToast('Video script synthesized successfully!', 'success');
-    }, 1100);
+    }
   };
 
   const handleCopyFormattedScript = () => {

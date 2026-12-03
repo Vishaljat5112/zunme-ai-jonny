@@ -85,6 +85,7 @@ export const UserContentBuildersPage: React.FC = () => {
   const {
     generatedContent,
     isGeneratingContent,
+    contentError,
     generateContent,
     saveToLibrary,
     showToast
@@ -218,6 +219,31 @@ export const UserContentBuildersPage: React.FC = () => {
   const handleOpenInCanvas = () => {
     setActiveStudioTab('canvas');
     showToast('Switched to Rich Document Canvas', 'info');
+  };
+
+  const handleRegenerate = () => {
+    if (!instructions.trim() || isGeneratingContent) return;
+    generateContent({
+      category: selectedTemplate.category,
+      format: selectedTemplate.format,
+      instructions: instructions.trim(),
+      tone,
+      length
+    });
+  };
+
+  const handleExportMarkdown = () => {
+    if (!generatedContent) return;
+    const blob = new Blob([`# ${generatedContent.title}\n\n${generatedContent.content}`], {
+      type: 'text/markdown;charset=utf-8'
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${generatedContent.title.replace(/[^a-z0-9-_]+/gi, '_').toLowerCase()}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('Exported Markdown file', 'success');
   };
 
   return (
@@ -650,10 +676,18 @@ export const UserContentBuildersPage: React.FC = () => {
                   Generated Output Canvas
                 </div>
                 {generatedContent && (
-                  <div style={{ display: 'flex', gap: '8px' }}>
+                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                    <button className="btn btn-outline btn-sm" onClick={handleRegenerate} disabled={isGeneratingContent || !instructions.trim()}>
+                      <RefreshCw size={13} className={isGeneratingContent ? 'animate-spin' : ''} />
+                      <span>Regenerate</span>
+                    </button>
                     <button className="btn btn-outline btn-sm" onClick={handleCopy}>
                       {copied ? <Check size={13} color="#059669" /> : <Copy size={13} />}
                       <span>{copied ? 'Copied' : 'Copy'}</span>
+                    </button>
+                    <button className="btn btn-outline btn-sm" onClick={handleExportMarkdown}>
+                      <FileText size={13} />
+                      <span>Export</span>
                     </button>
                     <button className="btn btn-secondary btn-sm" onClick={handleSave}>
                       <Bookmark size={13} />
@@ -666,6 +700,22 @@ export const UserContentBuildersPage: React.FC = () => {
                   </div>
                 )}
               </div>
+
+              {contentError && !isGeneratingContent && (
+                <div
+                  style={{
+                    marginBottom: '12px',
+                    padding: '12px 14px',
+                    borderRadius: '10px',
+                    background: '#FEF2F2',
+                    border: '1px solid #FECACA',
+                    color: '#B91C1C',
+                    fontSize: '13px'
+                  }}
+                >
+                  <strong>Generation failed:</strong> {contentError}
+                </div>
+              )}
 
               {/* P1: Audio and Music Preview UI for Audio Blueprints */}
               {(selectedTemplate.templateCategory === 'Audio & Music' ||

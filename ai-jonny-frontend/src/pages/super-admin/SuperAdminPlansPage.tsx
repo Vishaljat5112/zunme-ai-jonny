@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   CreditCard,
   Check,
@@ -11,22 +11,57 @@ import {
   Plus
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { apiClient } from '../../services/apiClient';
 import { PricingPlan } from '../../types';
 import '../../styles/dashboard.css';
 
 export const SuperAdminPlansPage: React.FC = () => {
-  const { pricingPlans, updatePricingPlan, showToast } = useApp();
+  const { showToast } = useApp();
+  const [pricingPlans, setPricingPlans] = useState<PricingPlan[]>([]);
   const [editingPlan, setEditingPlan] = useState<PricingPlan | null>(null);
   const [featureInput, setFeatureInput] = useState('');
 
+  useEffect(() => {
+    apiClient.getAdminPlans()
+      .then((res) => {
+        const mapped = (res.plans || []).map((p) => ({
+          id: String(p.id),
+          name: String(p.name || ''),
+          price: String(p.price ?? '0'),
+          billingPeriod: String(p.billingPeriod || 'per month'),
+          description: String(p.description || ''),
+          features: Array.isArray(p.features) ? (p.features as string[]) : [],
+          badge: p.badge ? String(p.badge) : undefined,
+          isCurrent: Boolean(p.isCurrent),
+          activeSubscribers: Number(p.activeSubscribers || 0)
+        }));
+        setPricingPlans(mapped);
+      })
+      .catch((err: unknown) => {
+        showToast(err instanceof Error ? err.message : 'Failed to load plans.', 'error');
+      });
+  }, [showToast]);
+
   const totalPaidSubscribers = pricingPlans.reduce((acc, p) => acc + p.activeSubscribers, 0);
 
-  const handleSavePlan = (e: React.FormEvent) => {
+  const handleSavePlan = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingPlan) return;
-    updatePricingPlan(editingPlan.id, editingPlan);
-    setEditingPlan(null);
-    showToast(`Updated "${editingPlan.name}" plan details`, 'success');
+    try {
+      await apiClient.updateAdminPlan(editingPlan.id, {
+        name: editingPlan.name,
+        price: Number(String(editingPlan.price).replace(/[^0-9.]/g, '')) || 0,
+        billingPeriod: editingPlan.billingPeriod,
+        description: editingPlan.description,
+        features: editingPlan.features,
+        badge: editingPlan.badge
+      });
+      setPricingPlans((prev) => prev.map((p) => (p.id === editingPlan.id ? editingPlan : p)));
+      setEditingPlan(null);
+      showToast(`Updated "${editingPlan.name}" plan in MySQL`, 'success');
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Failed to update plan.', 'error');
+    }
   };
 
   const handleAddFeature = () => {

@@ -60,6 +60,27 @@ export interface RoleCheckResponse {
   error?: string;
 }
 
+export interface NotificationApiItem {
+  id: string;
+  userId: string | null;
+  role: string | null;
+  title: string;
+  message: string;
+  category: string;
+  priority: 'high' | 'normal' | 'low';
+  iconType: string;
+  isRead: boolean;
+  time: string;
+  createdAt: string;
+}
+
+export interface LibraryFolderItem {
+  id: string;
+  name: string;
+  color: string;
+  created_at?: string;
+}
+
 export interface CrmContact {
   id: string;
   tenantId: string;
@@ -363,6 +384,21 @@ class ApiClient {
     });
   }
 
+  public async updateProfile(name: string): Promise<BackendUser> {
+    const res = await this.request<{ success: boolean; user: BackendUser }>('/auth/profile', {
+      method: 'PATCH',
+      body: JSON.stringify({ name: name.trim() })
+    });
+    return res.user;
+  }
+
+  public async changePassword(currentPassword: string, newPassword: string): Promise<{ success: boolean; message: string }> {
+    return this.request<{ success: boolean; message: string }>('/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, newPassword })
+    });
+  }
+
   public logout(): void {
     this.removeToken();
   }
@@ -385,6 +421,22 @@ class ApiClient {
     const res = await this.request<{ success: boolean; conversation: { id: string; title: string; created_at: string; updated_at: string } }>('/conversations', {
       method: 'POST',
       body: JSON.stringify({ id, title: title || 'New Conversation', model })
+    });
+    return {
+      id: res.conversation.id,
+      title: res.conversation.title,
+      createdAt: res.conversation.created_at,
+      updatedAt: res.conversation.updated_at
+    };
+  }
+
+  public async renameConversation(id: string, title: string): Promise<Conversation> {
+    const res = await this.request<{
+      success: boolean;
+      conversation: { id: string; title: string; created_at: string; updated_at: string };
+    }>(`/conversations/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ title: title.trim() })
     });
     return {
       id: res.conversation.id,
@@ -581,8 +633,53 @@ class ApiClient {
     return `${this.baseUrl}/attachments/${encodeURIComponent(id)}/file`;
   }
 
+  public async fetchAttachmentBlob(id: string): Promise<Blob> {
+    const url = this.getAttachmentUrl(id);
+    const token = this.getToken();
+    const headers: Record<string, string> = {};
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+    const response = await fetch(url, { method: 'GET', headers });
+    if (!response.ok) {
+      throw new ApiError(`Failed to retrieve attachment (${response.status})`, response.status);
+    }
+    return response.blob();
+  }
+
   public async deleteAttachment(id: string): Promise<void> {
     await this.request(`/attachments/${encodeURIComponent(id)}`, {
+      method: 'DELETE'
+    });
+  }
+
+  // --- Notifications Endpoints ---
+
+  public async getNotifications(): Promise<{ notifications: NotificationApiItem[]; unreadCount: number }> {
+    const res = await this.request<{ success: boolean; notifications: NotificationApiItem[]; unreadCount: number }>('/notifications', {
+      method: 'GET'
+    });
+    return { notifications: res.notifications || [], unreadCount: res.unreadCount || 0 };
+  }
+
+  public async markNotificationRead(id: string): Promise<void> {
+    await this.request(`/notifications/${encodeURIComponent(id)}/read`, {
+      method: 'PATCH'
+    });
+  }
+
+  public async markAllNotificationsRead(): Promise<void> {
+    await this.request('/notifications/mark-all-read', {
+      method: 'POST'
+    });
+  }
+
+  public async deleteNotification(id: string): Promise<void> {
+    await this.request(`/notifications/${encodeURIComponent(id)}`, {
+      method: 'DELETE'
+    });
+  }
+
+  public async clearAllNotifications(): Promise<void> {
+    await this.request('/notifications/clear-all', {
       method: 'DELETE'
     });
   }
@@ -651,6 +748,21 @@ class ApiClient {
     await this.request(`/library/${encodeURIComponent(id)}`, {
       method: 'DELETE'
     });
+  }
+
+  public async getLibraryFolders(): Promise<LibraryFolderItem[]> {
+    const res = await this.request<{ success: boolean; folders: LibraryFolderItem[] }>('/library/folders', {
+      method: 'GET'
+    });
+    return res.folders || [];
+  }
+
+  public async createLibraryFolder(name: string, color?: string): Promise<LibraryFolderItem> {
+    const res = await this.request<{ success: boolean; folder: LibraryFolderItem }>('/library/folders', {
+      method: 'POST',
+      body: JSON.stringify({ name: name.trim(), color })
+    });
+    return res.folder;
   }
 
   // --- AI Models & System Metadata ---
@@ -904,6 +1016,576 @@ class ApiClient {
       method: 'POST',
       body: JSON.stringify(data)
     });
+  }
+
+  // --- AI Search & Search History Endpoints ---
+
+  public async search(
+    query: string,
+    limit = 20
+  ): Promise<{
+    success: boolean;
+    query: string;
+    summary: string;
+    sources: Array<{
+      id: string;
+      title: string;
+      url: string;
+      domain: string;
+      snippet: string;
+      publishedDate?: string;
+    }>;
+    conversations: Array<{
+      id: string;
+      title: string;
+      model?: string;
+      snippet?: string;
+      updated_at?: string;
+    }>;
+    messages: Array<{
+      message_id: string;
+      conversation_id: string;
+      conversation_title?: string;
+      role: string;
+      snippet: string;
+      created_at: string;
+    }>;
+    totalCount: number;
+    timestamp: string;
+  }> {
+    const params = new URLSearchParams({ q: query.trim(), limit: String(limit) });
+    return this.request(`/search?${params.toString()}`, { method: 'GET' });
+  }
+
+  public async getSearchHistory(limit = 15): Promise<
+    Array<{ id: string; query: string; result_count: number; created_at: string }>
+  > {
+    const res = await this.request<{
+      success: boolean;
+      history: Array<{ id: string; query: string; result_count: number; created_at: string }>;
+    }>(`/search/history?limit=${limit}`, { method: 'GET' });
+    return res.history || [];
+  }
+
+  public async deleteSearchHistoryItem(id: string): Promise<void> {
+    await this.request(`/search/history/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  }
+
+  public async clearSearchHistory(): Promise<void> {
+    await this.request('/search/history', { method: 'DELETE' });
+  }
+
+  // --- Image Generation Endpoints ---
+
+  public async getImageHealth(): Promise<{
+    success: boolean;
+    comfyUI: { healthy: boolean; error?: string };
+    config?: { url?: string; defaultModel?: string };
+  }> {
+    return this.request('/images/health', { method: 'GET' });
+  }
+
+  public async generateImage(params: {
+    prompt: string;
+    negativePrompt?: string;
+    conversationId?: string;
+    width?: number;
+    height?: number;
+    steps?: number;
+    cfg?: number;
+  }): Promise<{
+    success: boolean;
+    image?: {
+      url: string;
+      filename: string;
+      prompt: string;
+      promptId?: string;
+      sizeBytes?: number;
+    };
+    error?: string;
+  }> {
+    return this.request('/images/generate', {
+      method: 'POST',
+      body: JSON.stringify(params)
+    });
+  }
+
+  public async fetchGeneratedImageBlob(filename: string): Promise<Blob> {
+    const token = this.getToken();
+    const headers: Record<string, string> = {};
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+    const response = await fetch(`${this.baseUrl}/images/file/${encodeURIComponent(filename)}`, {
+      method: 'GET',
+      headers
+    });
+    if (!response.ok) {
+      throw new ApiError(`Failed to fetch generated image (${response.status})`, response.status);
+    }
+    return response.blob();
+  }
+
+  // --- AI Warehouse Endpoints ---
+
+  public async getWarehouseTemplates(params?: {
+    category?: string;
+    search?: string;
+  }): Promise<{ success: boolean; templates: Array<Record<string, unknown>>; count: number }> {
+    const qs = new URLSearchParams();
+    if (params?.category && params.category !== 'ALL') qs.set('category', params.category);
+    if (params?.search?.trim()) qs.set('search', params.search.trim());
+    const q = qs.toString() ? `?${qs.toString()}` : '';
+    return this.request(`/warehouse/templates${q}`, { method: 'GET' });
+  }
+
+  public async createWarehouseTemplate(data: {
+    title: string;
+    description?: string;
+    category?: string;
+    licensing?: string;
+    format?: string;
+    tags?: string[];
+  }): Promise<{ success: boolean; id: string; message?: string }> {
+    return this.request('/warehouse/templates', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  }
+
+  public async deployWarehouseTemplate(id: string): Promise<{ success: boolean; message?: string }> {
+    return this.request(`/warehouse/templates/${encodeURIComponent(id)}/deploy`, {
+      method: 'POST'
+    });
+  }
+
+  public async getWarehouseDeployments(): Promise<{ success: boolean; deployments: Array<Record<string, unknown>> }> {
+    return this.request('/warehouse/deployments', { method: 'GET' });
+  }
+
+  // --- Creator Studio Endpoints ---
+
+  public async getCreatorProfile(): Promise<{ success: boolean; profile: Record<string, unknown> }> {
+    return this.request('/creator/profile', { method: 'GET' });
+  }
+
+  public async updateCreatorProfile(data: {
+    displayName?: string;
+    bio?: string;
+    tierLevel?: string;
+  }): Promise<{ success: boolean; message?: string }> {
+    return this.request('/creator/profile', {
+      method: 'PATCH',
+      body: JSON.stringify(data)
+    });
+  }
+
+  public async getCreatorSubmissions(): Promise<{ success: boolean; submissions: Array<Record<string, unknown>> }> {
+    return this.request('/creator/submissions', { method: 'GET' });
+  }
+
+  public async createCreatorSubmission(data: {
+    title: string;
+    type?: string;
+    category: string;
+  }): Promise<{ success: boolean; submission: Record<string, unknown> }> {
+    return this.request('/creator/submissions', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  }
+
+  public async getCreatorEarnings(): Promise<{
+    success: boolean;
+    totalEarnings?: string | number;
+    pendingBalance?: string | number;
+  }> {
+    return this.request('/creator/earnings', { method: 'GET' });
+  }
+
+  public async getCreatorPayouts(): Promise<{ success: boolean; payouts: Array<Record<string, unknown>> }> {
+    return this.request('/creator/payouts', { method: 'GET' });
+  }
+
+  public async requestCreatorPayout(amount: number): Promise<{ success: boolean; payout?: Record<string, unknown> }> {
+    return this.request('/creator/payouts', {
+      method: 'POST',
+      body: JSON.stringify({ amount })
+    });
+  }
+
+  // --- SEO Workspace Endpoints ---
+
+  public async getSeoKeywords(): Promise<{ success: boolean; keywords: Array<Record<string, unknown>> }> {
+    return this.request('/seo/keywords', { method: 'GET' });
+  }
+
+  public async createSeoKeyword(data: {
+    keyword: string;
+    searchVolume?: string;
+    difficulty?: string;
+    difficultyScore?: number;
+    cpc?: string;
+    intent?: string;
+    status?: string;
+    projectId?: string;
+  }): Promise<{ success: boolean; keyword: Record<string, unknown> }> {
+    return this.request('/seo/keywords', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  }
+
+  public async updateSeoKeyword(
+    id: string,
+    data: { status?: string; searchVolume?: string; difficulty?: string }
+  ): Promise<{ success: boolean; id: string }> {
+    return this.request(`/seo/keywords/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data)
+    });
+  }
+
+  public async deleteSeoKeyword(id: string): Promise<{ success: boolean; id: string }> {
+    return this.request(`/seo/keywords/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  }
+
+  public async getSeoProjects(): Promise<{ success: boolean; projects: Array<Record<string, unknown>> }> {
+    return this.request('/seo/projects', { method: 'GET' });
+  }
+
+  public async createSeoProject(data: {
+    name: string;
+    domain: string;
+    targetCountry?: string;
+  }): Promise<{ success: boolean; project: Record<string, unknown> }> {
+    return this.request('/seo/projects', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  }
+
+  public async crawlSeoUrl(url: string): Promise<Record<string, unknown>> {
+    return this.request('/seo/crawl', {
+      method: 'POST',
+      body: JSON.stringify({ url })
+    });
+  }
+
+  // --- Zunme Ads Endpoints ---
+
+  public async getAdCampaigns(): Promise<{ success: boolean; campaigns: Array<Record<string, unknown>> }> {
+    return this.request('/ads/campaigns', { method: 'GET' });
+  }
+
+  public async createAdCampaign(data: {
+    name: string;
+    objective?: string;
+    budgetAmount?: number;
+    budgetType?: string;
+    startDate?: string;
+  }): Promise<{ success: boolean; campaign: Record<string, unknown> }> {
+    return this.request('/ads/campaigns', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  }
+
+  public async updateAdCampaign(
+    id: string,
+    data: { name?: string; status?: string; budgetAmount?: number }
+  ): Promise<{ success: boolean; id: string }> {
+    return this.request(`/ads/campaigns/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data)
+    });
+  }
+
+  public async deleteAdCampaign(id: string): Promise<{ success: boolean; id: string }> {
+    return this.request(`/ads/campaigns/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  }
+
+  // --- Social Scheduler Endpoints ---
+
+  public async getSocialAccounts(): Promise<{ success: boolean; accounts: Array<Record<string, unknown>> }> {
+    return this.request('/social/accounts', { method: 'GET' });
+  }
+
+  public async connectSocialAccount(data: {
+    platform: string;
+    accountHandle: string;
+    avatarUrl?: string;
+  }): Promise<{ success: boolean; account: Record<string, unknown> }> {
+    return this.request('/social/accounts/connect', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  }
+
+  public async disconnectSocialAccount(id: string): Promise<{ success: boolean; id: string }> {
+    return this.request(`/social/accounts/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  }
+
+  public async getSocialPosts(): Promise<{ success: boolean; posts: Array<Record<string, unknown>> }> {
+    return this.request('/social/posts', { method: 'GET' });
+  }
+
+  public async createSocialPost(data: {
+    platform: string;
+    title: string;
+    content?: string;
+    format?: string;
+    scheduledDate: string;
+    status?: string;
+  }): Promise<{ success: boolean; post: Record<string, unknown> }> {
+    return this.request('/social/posts', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  }
+
+  public async updateSocialPost(
+    id: string,
+    data: { title?: string; content?: string; status?: string; scheduledDate?: string }
+  ): Promise<{ success: boolean; id: string }> {
+    return this.request(`/social/posts/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data)
+    });
+  }
+
+  public async deleteSocialPost(id: string): Promise<{ success: boolean; id: string }> {
+    return this.request(`/social/posts/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  }
+
+  // --- Zunme Store Endpoints ---
+
+  public async getStoreProducts(params?: {
+    category?: string;
+    search?: string;
+  }): Promise<{ success: boolean; products: Array<Record<string, unknown>> }> {
+    const qs = new URLSearchParams();
+    if (params?.category && params.category !== 'ALL') qs.set('category', params.category);
+    if (params?.search?.trim()) qs.set('search', params.search.trim());
+    const q = qs.toString() ? `?${qs.toString()}` : '';
+    return this.request(`/store/products${q}`, { method: 'GET' });
+  }
+
+  public async getStoreCategories(): Promise<{ success: boolean; categories: Array<Record<string, unknown>> }> {
+    return this.request('/store/categories', { method: 'GET' });
+  }
+
+  public async createStoreOrder(
+    items: Array<{ productId: string; quantity: number }>
+  ): Promise<{
+    success: boolean;
+    orderId: string;
+    totalAmount: number;
+    status: string;
+    paymentStatus: string;
+    paymentGateway: string;
+    message: string;
+  }> {
+    return this.request('/store/orders', {
+      method: 'POST',
+      body: JSON.stringify({ items })
+    });
+  }
+
+  public async getStoreOrders(): Promise<{ success: boolean; orders: Array<Record<string, unknown>> }> {
+    return this.request('/store/orders', { method: 'GET' });
+  }
+
+  // --- Merchant Zone Endpoints ---
+
+  public async getMerchantProfile(): Promise<{ success: boolean; profile: Record<string, unknown> }> {
+    return this.request('/merchant/profile', { method: 'GET' });
+  }
+
+  public async updateMerchantProfile(data: {
+    storeName?: string;
+    payoutAccount?: string;
+  }): Promise<{ success: boolean; message?: string }> {
+    return this.request('/merchant/profile', {
+      method: 'PATCH',
+      body: JSON.stringify(data)
+    });
+  }
+
+  public async getMerchantTransactions(): Promise<{ success: boolean; transactions: Array<Record<string, unknown>> }> {
+    return this.request('/merchant/transactions', { method: 'GET' });
+  }
+
+  // --- zBox Mail Endpoints ---
+
+  public async getMailAccounts(): Promise<{ success: boolean; accounts: Array<Record<string, unknown>> }> {
+    return this.request('/mail/accounts', { method: 'GET' });
+  }
+
+  public async getMailFolders(): Promise<{ success: boolean; folders: Array<Record<string, unknown>> }> {
+    return this.request('/mail/folders', { method: 'GET' });
+  }
+
+  public async getMailMessages(folder?: string): Promise<{ success: boolean; messages: Array<Record<string, unknown>> }> {
+    const q = folder ? `?folder=${encodeURIComponent(folder)}` : '';
+    return this.request(`/mail/inbox${q}`, { method: 'GET' });
+  }
+
+  public async sendMailMessage(data: {
+    toAddress: string;
+    subject: string;
+    body?: string;
+  }): Promise<{ success: boolean; draftId?: string; deliveryStatus?: string; error?: string }> {
+    return this.request('/mail/send', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  }
+
+  // --- External Integrations ---
+
+  public async getIntegrationsList(): Promise<{ success: boolean; integrations: Array<Record<string, unknown>> }> {
+    return this.request('/integration/list', { method: 'GET' });
+  }
+
+  // --- Admin & Super Admin Governance Endpoints ---
+
+  public async getAdminMetrics(): Promise<{ success: boolean; metrics: Record<string, unknown> }> {
+    return this.request('/admin/metrics', { method: 'GET' });
+  }
+
+  public async getAdminUsers(): Promise<{ success: boolean; users: Array<Record<string, unknown>> }> {
+    return this.request('/admin/users', { method: 'GET' });
+  }
+
+  public async updateAdminUser(
+    id: string,
+    data: { status?: 'ACTIVE' | 'SUSPENDED'; role?: string }
+  ): Promise<{ success: boolean; message?: string }> {
+    return this.request(`/admin/users/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data)
+    });
+  }
+
+  public async getAdminAuditLogs(): Promise<{ success: boolean; auditLogs: Array<Record<string, unknown>> }> {
+    return this.request('/admin/audit-logs', { method: 'GET' });
+  }
+
+  public async getAdminSettings(): Promise<{ success: boolean; settings: Record<string, unknown> }> {
+    return this.request('/admin/settings', { method: 'GET' });
+  }
+
+  public async updateAdminSettings(updates: Record<string, unknown>): Promise<{ success: boolean; updatedKeys?: string[] }> {
+    return this.request('/admin/settings', {
+      method: 'PATCH',
+      body: JSON.stringify(updates)
+    });
+  }
+
+  public async getAdminPlans(): Promise<{ success: boolean; plans: Array<Record<string, unknown>> }> {
+    return this.request('/admin/plans', { method: 'GET' });
+  }
+
+  public async createAdminPlan(data: {
+    name: string;
+    price: number;
+    billingPeriod?: string;
+    description?: string;
+    features?: string[];
+    badge?: string;
+  }): Promise<{ success: boolean; planId: string }> {
+    return this.request('/admin/plans', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  }
+
+  public async updateAdminPlan(id: string, data: Record<string, unknown>): Promise<{ success: boolean; id: string }> {
+    return this.request(`/admin/plans/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data)
+    });
+  }
+
+  public async deleteAdminPlan(id: string): Promise<{ success: boolean; id: string }> {
+    return this.request(`/admin/plans/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  }
+
+  public async getAdminUsage(): Promise<{ success: boolean; usage: Array<Record<string, unknown>> }> {
+    return this.request('/admin/usage', { method: 'GET' });
+  }
+
+  public async getMyUsage(): Promise<{ success: boolean; usage: Record<string, unknown> }> {
+    return this.request('/usage/me', { method: 'GET' });
+  }
+
+  public async getMySubscription(): Promise<{ success: boolean; subscription: Record<string, unknown> | null; planBadge?: string }> {
+    return this.request('/subscriptions/me', { method: 'GET' });
+  }
+
+  public async getUserSupportTickets(): Promise<{ success: boolean; tickets: Array<Record<string, unknown>> }> {
+    return this.request('/support/tickets', { method: 'GET' });
+  }
+
+  public async createSupportTicket(data: {
+    subject: string;
+    category?: string;
+    message: string;
+    priority?: string;
+  }): Promise<{ success: boolean; ticket: Record<string, unknown> }> {
+    return this.request('/support/tickets', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  }
+
+  public async getAdminSupportTickets(): Promise<{ success: boolean; tickets: Array<Record<string, unknown>> }> {
+    return this.request('/admin/support/tickets', { method: 'GET' });
+  }
+
+  public async updateAdminSupportTicket(
+    id: string,
+    data: { status?: string; priority?: string }
+  ): Promise<{ success: boolean; id: string }> {
+    return this.request(`/admin/support/tickets/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data)
+    });
+  }
+
+  public async addSupportTicketMessage(id: string, message: string): Promise<{ success: boolean; messageId: string }> {
+    return this.request(`/support/tickets/${encodeURIComponent(id)}/messages`, {
+      method: 'POST',
+      body: JSON.stringify({ message })
+    });
+  }
+
+  public async getAdminReportsOverview(): Promise<{
+    success: boolean;
+    features: Array<Record<string, unknown>>;
+    telemetry: Record<string, unknown>;
+  }> {
+    return this.request('/admin/reports/overview', { method: 'GET' });
+  }
+
+  public async getAdminCreatorSubmissions(): Promise<{ success: boolean; submissions: Array<Record<string, unknown>> }> {
+    return this.request('/admin/creator/submissions', { method: 'GET' });
+  }
+
+  public async reviewAdminCreatorSubmission(
+    id: string,
+    status: 'APPROVED' | 'REJECTED',
+    feedback?: string
+  ): Promise<{ success: boolean; id: string }> {
+    return this.request(`/admin/creator/submissions/${encodeURIComponent(id)}/review`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status, feedback })
+    });
+  }
+
+  public async deleteWarehouseTemplate(id: string): Promise<{ success: boolean; id: string }> {
+    return this.request(`/warehouse/templates/${encodeURIComponent(id)}`, { method: 'DELETE' });
   }
 }
 

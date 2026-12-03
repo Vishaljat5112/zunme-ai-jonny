@@ -24,6 +24,7 @@ import {
   AlertTriangle
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { aiService } from '../../services/aiService';
 import './DataSpreadsheetsPage.css';
 
 interface DataRow {
@@ -90,7 +91,12 @@ const SAMPLE_PRESETS: DatasetPreset[] = [
 ];
 
 export const DataSpreadsheetsPage: React.FC = () => {
-  const { showToast, saveToLibrary } = useApp();
+  const { libraryItems, showToast, saveToLibrary } = useApp();
+
+  const savedSpreadsheets = useMemo(
+    () => libraryItems.filter((it) => it.contentType === 'SPREADSHEET'),
+    [libraryItems]
+  );
 
   const [activePreset, setActivePreset] = useState<DatasetPreset>(SAMPLE_PRESETS[0]);
   const [currentHeaders, setCurrentHeaders] = useState<string[]>(SAMPLE_PRESETS[0].headers);
@@ -168,50 +174,137 @@ export const DataSpreadsheetsPage: React.FC = () => {
     showToast(`Loaded "${preset.name}" dataset`, 'info');
   };
 
-  // 1-Click AI Data Cleaning Operation
-  const handleTriggerCleanData = () => {
-    setIsCleaningData(true);
-    setTimeout(() => {
-      setIsCleaningData(false);
-      setHasCleaned(true);
-      showToast('⚡ AI Data Cleaning Complete! Standardized formats, trimmed whitespaces & checked nulls.', 'success');
-    }, 1200);
+  const handleLoadSavedSpreadsheet = (item: { id: string; title: string; content: string }) => {
+    const lines = item.content.split(/\r\n|\n/).filter((l) => l.trim().length > 0);
+    if (lines.length < 2) {
+      showToast('Saved spreadsheet has insufficient CSV rows.', 'error');
+      return;
+    }
+    const headers = lines[0].split(',').map((h) => h.trim().replace(/^["']|["']$/g, ''));
+    const rows: DataRow[] = lines.slice(1).map((line) => {
+      const cells = line.split(',').map((c) => c.trim().replace(/^["']|["']$/g, ''));
+      const rowObj: DataRow = {};
+      headers.forEach((header, idx) => {
+        rowObj[header] = cells[idx] ?? '';
+      });
+      return rowObj;
+    });
+    setActivePreset({
+      id: item.id,
+      name: item.title.replace(/^Spreadsheet:\s*/i, ''),
+      filename: `${item.id}.csv`,
+      category: 'Saved Workspace',
+      description: 'Reopened from My Library',
+      headers,
+      rows
+    });
+    setCurrentHeaders(headers);
+    setCurrentRows(rows);
+    setHasCleaned(false);
+    setCustomAnalysisAnswer(null);
+    showToast(`Reopened "${item.title}" from Library`, 'success');
   };
 
-  // Run AI Query on Current Spreadsheet
-  const handleRunAiQuery = (e: React.FormEvent) => {
+  // 1-Click Deterministic Data Cleaning Operation
+  const handleTriggerCleanData = () => {
+    setIsCleaningData(true);
+    let trimmedCount = 0;
+    let emptyFilled = 0;
+    const seen = new Set<string>();
+    const cleaned: DataRow[] = [];
+
+    for (const row of currentRows) {
+      const nextRow: DataRow = {};
+      for (const h of currentHeaders) {
+        const raw = row[h];
+        if (raw === undefined || raw === null || String(raw).trim() === '') {
+          nextRow[h] = 'N/A';
+          emptyFilled++;
+        } else {
+          const str = String(raw);
+          const trimmed = str.trim();
+          if (trimmed !== str) trimmedCount++;
+          nextRow[h] = trimmed;
+        }
+      }
+      const key = JSON.stringify(nextRow);
+      if (!seen.has(key)) {
+        seen.add(key);
+        cleaned.push(nextRow);
+      }
+    }
+
+    const dupesRemoved = currentRows.length - cleaned.length;
+    setCurrentRows(cleaned);
+    setCleaningStats({
+      missingValuesFilled: emptyFilled,
+      datesStandardized: 0,
+      whitespaceTrimmed: trimmedCount,
+      duplicatesRemoved: dupesRemoved
+    });
+    setIsCleaningData(false);
+    setHasCleaned(true);
+    showToast(`Cleaned dataset: ${trimmedCount} trimmed, ${emptyFilled} nulls filled, ${dupesRemoved} duplicates removed.`, 'success');
+  };
+
+  // Run Real AI Query on Current Spreadsheet
+  const handleRunAiQuery = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!customAiQuery.trim()) return;
 
     setIsAnalyzingQuery(true);
-    setTimeout(() => {
-      setIsAnalyzingQuery(false);
-      const queryLower = customAiQuery.toLowerCase();
+    setCustomAnalysisAnswer(null);
+    try {
+      const sampleCsv = [
+        currentHeaders.join(', '),
+        ...currentRows.slice(0, 15).map((r) => currentHeaders.map((h) => String(r[h] ?? '')).join(', '))
+      ].join('\n');
 
-      let answer = '';
-      if (queryLower.includes('roi') || queryLower.includes('roas') || queryLower.includes('best') || queryLower.includes('perform')) {
-        answer = `**Analysis on ${activePreset.name}:**\n- **Top Performer:** "Creator Asset Promotion" on Zunme Ads achieved the highest ROAS of **6.2x** with an ad spend of $620 delivering $3,844 in gross revenue.\n- **Second Best:** "Zunme nTel Native Display" produced **5.8x ROAS**, confirming native ecosystem placements outperform external network averages by **41.3%**.\n- **Actionable Recommendation:** Shift 25% of lower-performing search spend toward native Zunme Ads to maximize margin.`;
-      } else if (queryLower.includes('payout') || queryLower.includes('split') || queryLower.includes('royalties')) {
-        answer = `**Creator Royalties Breakdown:**\n- **Total Revenue Analyzed:** $51,600.00 across Tier 1, Tier 2, and Tier 3 creators.\n- **Total Net Payouts Disbursed:** $38,667.00 (Weighted average split: 74.9%).\n- **Highest Volume Asset:** "SEO Cluster" by Devon Patel generated 5,120 downloads and $12,288 in partner earnings.`;
-      } else {
-        answer = `**Synthesized AI Summary for "${customAiQuery}":**\n- **Data Completeness:** 100% verified across ${currentRows.length} sample records and ${currentHeaders.length} attributes.\n- **Variance & Distribution:** Positive correlation detected between targeted niche channels and conversion efficiency.\n- **Key Takeaway:** Zero anomalies found after AI automated data cleaning pass. Dataset is production-ready for executive reporting.`;
+      const res = await aiService.generateCompletion(
+        `Dataset: ${activePreset.name} (${currentRows.length} rows)\nColumns & Sample Rows:\n${sampleCsv}\n\nQuestion: ${customAiQuery.trim()}`,
+        {
+          systemPrompt: 'You are Zunme Data Analyst. Analyze ONLY the provided spreadsheet rows and answer concisely in markdown.',
+          context: 'SPREADSHEETS'
+        }
+      );
+
+      if (!res.success || !res.content) {
+        throw new Error(res.error || 'AI provider returned empty analysis.');
       }
 
-      setCustomAnalysisAnswer(answer);
-      showToast('AI synthesized data insights', 'info');
-    }, 900);
+      setCustomAnalysisAnswer(res.content);
+      showToast('AI synthesized data insights', 'success');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'AI provider unavailable for spreadsheet analysis.';
+      showToast(msg, 'error');
+    } finally {
+      setIsAnalyzingQuery(false);
+    }
   };
 
-  const handleSaveAnalysisToLibrary = () => {
+  const handleSaveAnalysisToLibrary = async () => {
     if (!customAnalysisAnswer) return;
-    saveToLibrary({
+    await saveToLibrary({
       title: `Data Analysis: ${activePreset.name}`,
       contentType: 'RESEARCH',
       previewText: customAnalysisAnswer.slice(0, 140) + '...',
       content: customAnalysisAnswer,
       tags: ['Spreadsheets', 'AI Analysis', 'Data Cleaning']
     });
-    showToast('Saved spreadsheet analysis to My Library!', 'success');
+  };
+
+  const handleSaveDatasetToLibrary = async () => {
+    const csv = [
+      currentHeaders.join(','),
+      ...currentRows.map((r) => currentHeaders.map((h) => `"${String(r[h] ?? '').replace(/"/g, '""')}"`).join(','))
+    ].join('\n');
+    await saveToLibrary({
+      title: `Spreadsheet: ${activePreset.name}`,
+      contentType: 'SPREADSHEET',
+      previewText: `${currentRows.length} rows × ${currentHeaders.length} columns`,
+      content: csv,
+      tags: ['Spreadsheets', 'CSV']
+    });
   };
 
   // Filtered rows for Raw Data tab
@@ -237,7 +330,15 @@ export const DataSpreadsheetsPage: React.FC = () => {
           </p>
         </div>
 
-        <div className="spreadsheets-header-actions">
+        <div className="spreadsheets-header-actions" style={{ display: 'flex', gap: '8px' }}>
+          <button
+            type="button"
+            className="btn btn-outline"
+            onClick={handleSaveDatasetToLibrary}
+          >
+            <Bookmark size={16} />
+            <span>Save Dataset</span>
+          </button>
           <button
             type="button"
             className="btn btn-secondary"
@@ -275,6 +376,27 @@ export const DataSpreadsheetsPage: React.FC = () => {
           ))}
         </div>
       </div>
+
+      {savedSpreadsheets.length > 0 && (
+        <div className="sample-datasets-strip" style={{ marginTop: '-8px' }}>
+          <div className="sample-strip-label">
+            <Bookmark size={16} color="#059669" />
+            <span>Saved Spreadsheets ({savedSpreadsheets.length}):</span>
+          </div>
+          <div className="sample-buttons-row">
+            {savedSpreadsheets.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className={`sample-btn ${activePreset.id === item.id ? 'active' : ''}`}
+                onClick={() => handleLoadSavedSpreadsheet(item)}
+              >
+                <span>{item.title}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* AI Data Cleaning Action Panel */}
       <div className="ai-cleaning-panel">

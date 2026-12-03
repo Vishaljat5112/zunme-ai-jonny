@@ -21,6 +21,7 @@ import {
   Search
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { aiService } from '../../services/aiService';
 import './CodingDevStudioPage.css';
 
 interface DiffLine {
@@ -153,46 +154,88 @@ export const CodingDevStudioPage: React.FC = () => {
     setTimeout(() => setCopiedCode(false), 2000);
   };
 
-  const handleGenerateScript = (e: React.FormEvent) => {
+  const handleGenerateScript = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!scriptPrompt.trim()) return;
 
     setIsGeneratingScript(true);
-    setTimeout(() => {
-      setIsGeneratingScript(false);
-      if (scriptPrompt.toLowerCase().includes('python') || scriptLanguage === 'Python') {
-        setGeneratedScript(`import time\nimport requests\nfrom typing import Dict, Any\n\ndef fetch_with_exponential_backoff(url: str, max_retries: int = 4) -> Dict[str, Any]:\n    delay = 1.0\n    for attempt in range(max_retries):\n        try:\n            response = requests.get(url, timeout=5.0)\n            if response.status_code == 200:\n                return response.json()\n        except requests.RequestException as e:\n            print(f"Attempt {attempt + 1} failed: {e}. Retrying in {delay}s...")\n            time.sleep(delay)\n            delay *= 2.0\n    raise TimeoutError("Maximum retry threshold exceeded.")`);
-      } else {
-        setGeneratedScript(`// Generated: ${scriptPrompt}\nexport const handleOptimizedPipeline = async <T>(data: T[]): Promise<{ count: number; status: string }> => {\n  const filtered = data.filter(Boolean);\n  // Batch processing with sub-second execution\n  return {\n    count: filtered.length,\n    status: 'COMPLETED_SUCCESSFULLY'\n  };\n};`);
+    try {
+      const res = await aiService.generateCompletion(
+        `Language: ${scriptLanguage}\nTask: ${scriptPrompt.trim()}\nReturn clean, well-structured ${scriptLanguage} code only.`,
+        {
+          systemPrompt: `You are Zunme Codex, a senior ${scriptLanguage} engineer. Output clean, production-grade code without fabricated execution output.`,
+          context: 'CODING_STUDIO'
+        }
+      );
+      if (!res.success || !res.content) {
+        throw new Error(res.error || 'AI provider returned empty code.');
       }
-      showToast('AI synthesized clean production script', 'success');
-    }, 1000);
+      setGeneratedScript(res.content);
+      showToast('Code generated via Zunme AI', 'success');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'AI provider unavailable for code generation.';
+      showToast(msg, 'error');
+    } finally {
+      setIsGeneratingScript(false);
+    }
   };
 
-  const handleDiagnoseError = () => {
+  const handleDiagnoseError = async () => {
     if (!errorInput.trim()) return;
     setIsDebugging(true);
-
-    setTimeout(() => {
-      setIsDebugging(false);
+    try {
+      const res = await aiService.generateCompletion(
+        `Diagnose this error/stacktrace and provide Root Cause, Explanation, and Fixed Code:\n\n${errorInput.trim()}`,
+        {
+          systemPrompt: 'You are a senior debugging engineer. Reply with concise root cause analysis and corrected code.',
+          context: 'CODING_DEBUGGER'
+        }
+      );
+      if (!res.success || !res.content) {
+        throw new Error(res.error || 'AI provider returned empty diagnosis.');
+      }
       setDebugResult({
-        rootCause: 'Runtime Exception / Null Pointer Dereference',
-        explanation: 'Variable is accessed prior to evaluation or missing boundary checks. Guarding with nullish coalescing or optional chaining resolves this immediately.',
-        fixedCode: `// Fixed implementation with defensive checks:\nconst safeValue = targetObject?.property ?? 'default_fallback';\nif (Array.isArray(safeValue)) {\n  safeValue.forEach(processItem);\n}`
+        rootCause: 'AI Root Cause Analysis',
+        explanation: res.content,
+        fixedCode: res.content
       });
       showToast('AI Root Cause Diagnosis complete', 'success');
-    }, 900);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'AI provider unavailable for debugging.';
+      showToast(msg, 'error');
+    } finally {
+      setIsDebugging(false);
+    }
   };
 
-  const handleSaveToLibrary = () => {
-    saveToLibrary({
+  const handleSaveToLibrary = async () => {
+    if (activeTab === 'codex') {
+      await saveToLibrary({
+        title: `Codex (${scriptLanguage}): ${scriptPrompt.slice(0, 48)}`,
+        contentType: 'RESEARCH',
+        previewText: generatedScript.slice(0, 140),
+        content: generatedScript,
+        tags: ['Coding', scriptLanguage, 'Codex']
+      });
+      return;
+    }
+    if (activeTab === 'debugger' && debugResult) {
+      await saveToLibrary({
+        title: `Debug Fix: ${debugResult.rootCause.slice(0, 48)}`,
+        contentType: 'RESEARCH',
+        previewText: debugResult.explanation.slice(0, 140),
+        content: `${debugResult.explanation}\n\n${debugResult.fixedCode}`,
+        tags: ['Coding', 'Debugger']
+      });
+      return;
+    }
+    await saveToLibrary({
       title: `Code Blueprint: ${selectedDiff.title}`,
       contentType: 'RESEARCH',
       previewText: `Git Diff Review for ${selectedDiff.filename} (+${selectedDiff.stats.additions} -${selectedDiff.stats.deletions})`,
       content: selectedDiff.lines.map(l => l.content).join('\n'),
       tags: ['Coding', 'Git Diff', 'Engineering']
     });
-    showToast('Saved Code Blueprint to My Library!', 'success');
   };
 
   return (

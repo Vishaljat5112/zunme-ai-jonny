@@ -126,6 +126,18 @@ export class WarehouseController {
       const { id } = req.params;
       const { title, description, category, moderationStatus, isSaved, likes, downloads } = req.body;
 
+      const [existing] = await pool.query('SELECT id, creator_id FROM warehouse_templates WHERE id = ?', [id]);
+      if (existing.length === 0) {
+        return res.status(404).json({ success: false, error: 'Template not found.' });
+      }
+      const userRole = (req.user?.role || 'USER').toUpperCase();
+      const isAdmin = userRole === 'ADMIN' || userRole === 'SUPER_ADMIN';
+      if (!isAdmin && existing[0].creator_id !== req.user?.id) {
+        return res.status(403).json({ success: false, error: 'Unauthorized: You do not own this template.' });
+      }
+
+      const safeModerationStatus = isAdmin ? moderationStatus : null;
+
       await pool.query(
         `UPDATE warehouse_templates
          SET title = COALESCE(?, title),
@@ -136,7 +148,7 @@ export class WarehouseController {
              likes = COALESCE(?, likes),
              downloads = COALESCE(?, downloads)
          WHERE id = ?`,
-        [title, description, category, moderationStatus, isSaved !== undefined ? (isSaved ? 1 : 0) : null, likes, downloads, id]
+        [title, description, category, safeModerationStatus, isSaved !== undefined ? (isSaved ? 1 : 0) : null, likes, downloads, id]
       );
 
       return res.status(200).json({ success: true, id });

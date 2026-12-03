@@ -2,7 +2,13 @@ import crypto from 'crypto';
 import { getPool } from '../db/pool.js';
 import { config } from '../config/index.js';
 
-const JWT_SECRET = process.env.JWT_SECRET || 'zunme-ai-super-secret-jwt-key-2026';
+function getJwtSecret() {
+  const secret = (process.env.JWT_SECRET || config.auth?.jwtSecret || '').trim();
+  if (!secret || secret.length < 32) {
+    throw new Error('JWT_SECRET is not configured or is shorter than 32 characters.');
+  }
+  return secret;
+}
 
 export class AuthService {
   /**
@@ -25,30 +31,33 @@ export class AuthService {
     return crypto.timingSafeEqual(keyBuffer, derivedKey);
   }
 
+  static normalizeRole(role) {
+    const upper = typeof role === 'string' ? role.trim().toUpperCase() : 'USER';
+    return ['USER', 'ADMIN', 'SUPER_ADMIN'].includes(upper) ? upper : 'USER';
+  }
+
   /**
    * Generate a signed base64url authentication token (HMAC-SHA256).
    */
   static generateToken(user) {
+    const secret = getJwtSecret();
     const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
-    const role = user.role || (
-      (user.plan_badge === 'Super Admin' || user.email === 'superadmin@zunme.ai')
-        ? 'SUPER_ADMIN'
-        : (user.plan_badge === 'Admin' || user.email === 'admin@zunme.ai')
-          ? 'ADMIN'
-          : 'USER'
-    );
+    const role = this.normalizeRole(user.role);
+    const now = Date.now();
     const payload = Buffer.from(
       JSON.stringify({
+        sub: user.id,
         id: user.id,
         email: user.email,
         name: user.name,
         role,
-        exp: Date.now() + 30 * 24 * 60 * 60 * 1000 // 30 days validity
+        iat: now,
+        exp: now + 30 * 24 * 60 * 60 * 1000 // 30 days validity
       })
     ).toString('base64url');
 
     const signature = crypto
-      .createHmac('sha256', JWT_SECRET)
+      .createHmac('sha256', secret)
       .update(`${header}.${payload}`)
       .digest('base64url');
 
@@ -56,24 +65,63 @@ export class AuthService {
   }
 
   /**
-   * Verify and decode a token. Returns null if invalid or expired.
+   * Verify and decode a token. Returns null if invalid, malformed, unsupported alg, or expired.
    */
   static verifyToken(tokenStr) {
     if (!tokenStr || typeof tokenStr !== 'string') return null;
     const parts = tokenStr.split('.');
     if (parts.length !== 3) return null;
 
-    const [header, payload, signature] = parts;
-    const expectedSig = crypto
-      .createHmac('sha256', JWT_SECRET)
-      .update(`${header}.${payload}`)
-      .digest('base64url');
+    const [headerB64, payloadB64, signatureB64] = parts;
+    if (!headerB64 || !payloadB64 || !signatureB64) return null;
 
-    if (signature !== expectedSig) return null;
+    let header;
+    try {
+      header = JSON.parse(Buffer.from(headerB64, 'base64url').toString('utf8'));
+    } catch {
+      return null;
+    }
+
+    if (!header || typeof header !== 'object' || header.alg !== 'HS256' || header.typ !== 'JWT') {
+      return null;
+    }
+
+    const secret = getJwtSecret();
+    const expectedDigest = crypto
+      .createHmac('sha256', secret)
+      .update(`${headerB64}.${payloadB64}`)
+      .digest();
+
+    let providedDigest;
+    try {
+      providedDigest = Buffer.from(signatureB64, 'base64url');
+    } catch {
+      return null;
+    }
+
+    if (
+      providedDigest.length !== expectedDigest.length ||
+      providedDigest.toString('base64url') !== signatureB64 ||
+      !crypto.timingSafeEqual(providedDigest, expectedDigest)
+    ) {
+      return null;
+    }
 
     try {
-      const decoded = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
-      if (decoded.exp && Date.now() > decoded.exp) {
+      const decoded = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+      if (
+        !decoded ||
+        typeof decoded !== 'object' ||
+        typeof decoded.id !== 'string' ||
+        !decoded.id.trim() ||
+        typeof decoded.email !== 'string' ||
+        !decoded.email.trim() ||
+        typeof decoded.exp !== 'number' ||
+        !Number.isFinite(decoded.exp)
+      ) {
+        return null;
+      }
+      if (Date.now() >= decoded.exp) {
         return null; // Expired
       }
       return decoded;
@@ -118,8 +166,8 @@ export class AuthService {
     const cleanEmail = email.toLowerCase().trim();
 
     await pool.query(
-      `INSERT INTO users (id, name, email, password_hash, avatar_initials, plan_badge)
-       VALUES (?, ?, ?, ?, ?, 'Pro Member')`,
+      `INSERT INTO users (id, name, email, password_hash, avatar_initials, plan_badge, role)
+       VALUES (?, ?, ?, ?, ?, 'Pro Member', 'USER')`,
       [userId, cleanName, cleanEmail, passwordHash, initials]
     );
 
@@ -127,6 +175,7 @@ export class AuthService {
       id: userId,
       name: cleanName,
       email: cleanEmail,
+      role: 'USER',
       avatar_initials: initials,
       plan_badge: 'Pro Member'
     };
@@ -147,7 +196,7 @@ export class AuthService {
     const cleanEmail = email.toLowerCase().trim();
 
     const [rows] = await pool.query(
-      `SELECT id, name, email, password_hash, avatar_initials, plan_badge, created_at
+      `SELECT id, name, email, password_hash, avatar_initials, plan_badge, role, created_at
        FROM users WHERE email = ? OR name = ?`,
       [cleanEmail, email.trim()]
     );
@@ -167,11 +216,7 @@ export class AuthService {
       throw new Error('Incorrect password. Please try again.');
     }
 
-    const role = (userRow.plan_badge === 'Super Admin' || cleanEmail === 'superadmin@zunme.ai')
-      ? 'SUPER_ADMIN'
-      : (userRow.plan_badge === 'Admin' || cleanEmail === 'admin@zunme.ai')
-        ? 'ADMIN'
-        : 'USER';
+    const role = this.normalizeRole(userRow.role);
 
     const user = {
       id: userRow.id,
@@ -192,11 +237,69 @@ export class AuthService {
   static async getUserById(userId) {
     const pool = getPool();
     const [rows] = await pool.query(
-      `SELECT id, name, email, avatar_initials, plan_badge, created_at
+      `SELECT id, name, email, avatar_initials, plan_badge, role, created_at
        FROM users WHERE id = ?`,
       [userId]
     );
     return rows[0] || null;
+  }
+
+  static computeInitials(name) {
+    const words = (name || '').trim().split(/\s+/).filter(Boolean);
+    if (words.length >= 2) return (words[0][0] + words[1][0]).toUpperCase();
+    if (words.length === 1 && words[0].length >= 2) return words[0].slice(0, 2).toUpperCase();
+    if (words.length === 1) return words[0][0].toUpperCase() + 'I';
+    return 'KU';
+  }
+
+  /**
+   * Update authenticated user's display name in MySQL.
+   */
+  static async updateProfile(userId, { name }) {
+    const cleanName = typeof name === 'string' ? name.trim() : '';
+    if (!cleanName || cleanName.length > 100) {
+      throw new Error('Full name must be between 1 and 100 characters.');
+    }
+    const initials = this.computeInitials(cleanName);
+    const pool = getPool();
+    const [result] = await pool.query(
+      'UPDATE users SET name = ?, avatar_initials = ? WHERE id = ?',
+      [cleanName, initials, userId]
+    );
+    if (result.affectedRows === 0) {
+      throw new Error('User account not found.');
+    }
+    const updated = await this.getUserById(userId);
+    return {
+      ...updated,
+      role: this.normalizeRole(updated.role)
+    };
+  }
+
+  /**
+   * Change password for an authenticated user with an existing password_hash.
+   */
+  static async changePassword(userId, { currentPassword, newPassword }) {
+    if (!currentPassword || typeof currentPassword !== 'string') {
+      throw new Error('Current password is required.');
+    }
+    if (!newPassword || typeof newPassword !== 'string' || newPassword.length < 8) {
+      throw new Error('New password must be at least 8 characters long.');
+    }
+    const pool = getPool();
+    const [rows] = await pool.query('SELECT id, password_hash FROM users WHERE id = ?', [userId]);
+    if (!rows || rows.length === 0) {
+      throw new Error('User account not found.');
+    }
+    if (!rows[0].password_hash) {
+      throw new Error('Password changes are not supported for passwordless demo accounts.');
+    }
+    if (!this.verifyPassword(currentPassword, rows[0].password_hash)) {
+      throw new Error('Current password is incorrect.');
+    }
+    const nextHash = this.hashPassword(newPassword);
+    await pool.query('UPDATE users SET password_hash = ? WHERE id = ?', [nextHash, userId]);
+    return { success: true, message: 'Password updated successfully.' };
   }
 }
 

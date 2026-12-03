@@ -12,24 +12,16 @@ build/
 
 # Database Backups & Dumps
 *.sql
+*.bak
+*.dump
+*.dump.sql
 data/*.sql
 ai-jonny-backend/data/*.sql
 !ai-jonny-backend/src/db/migrations/*.sql
 
-# Uploads & Temporary Media
-uploads/*
-!uploads/.gitkeep
-ai-jonny-backend/uploads/*
-!ai-jonny-backend/uploads/.gitkeep
-
-# IDE & OS Metadata
-.vscode/*
-!.vscode/extensions.json
-.idea/
-.DS_Store
-Thumbs.db
-
-
+# Local Checkpoint Backups, Scratch & Test Artifacts
+**/backup_*_checkpoint/
+scratch/
 test-results/
 playwright-report/
 playwright/.cache/

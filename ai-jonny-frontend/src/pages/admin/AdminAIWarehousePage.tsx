@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Package,
   Search,
@@ -15,6 +15,7 @@ import {
   Trash2
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { apiClient } from '../../services/apiClient';
 import { WarehouseAsset } from '../../types';
 import '../../styles/dashboard.css';
 
@@ -23,17 +24,36 @@ interface ModeratedWarehouseAsset extends WarehouseAsset {
 }
 
 export const AdminAIWarehousePage: React.FC = () => {
-  const { warehouseAssets, showToast } = useApp();
+  const { showToast } = useApp();
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('ALL');
   const [selectedAsset, setSelectedAsset] = useState<ModeratedWarehouseAsset | null>(null);
+  const [assetsList, setAssetsList] = useState<ModeratedWarehouseAsset[]>([]);
 
-  const [assetsList, setAssetsList] = useState<ModeratedWarehouseAsset[]>(() =>
-    warehouseAssets.map((a) => ({
-      ...a,
-      moderationStatus: 'APPROVED'
-    }))
-  );
+  useEffect(() => {
+    apiClient.getWarehouseTemplates()
+      .then((res) => {
+        const mapped: ModeratedWarehouseAsset[] = (res.templates || []).map((t) => ({
+          id: String(t.id),
+          title: String(t.title || ''),
+          description: String(t.description || ''),
+          category: (String(t.category || 'Templates') as WarehouseAsset['category']),
+          creatorName: String(t.creatorName || 'Creator'),
+          tags: Array.isArray(t.tags) ? (t.tags as string[]) : [],
+          downloads: Number(t.downloads || 0),
+          rating: Number(t.rating || 5),
+          content: String(t.description || ''),
+          licensing: (String(t.licensing || 'Standard Community') as WarehouseAsset['licensing']),
+          likes: Number(t.likes || 0),
+          format: String(t.format || 'Prompt Template'),
+          createdAt: String(t.createdAt || new Date().toISOString()),
+          isSaved: Boolean(t.isSaved),
+          moderationStatus: (String(t.moderationStatus || 'APPROVED') as ModeratedWarehouseAsset['moderationStatus'])
+        }));
+        setAssetsList(mapped);
+      })
+      .catch((err: unknown) => showToast(err instanceof Error ? err.message : 'Failed to load warehouse.', 'error'));
+  }, [showToast]);
 
   const filtered = assetsList.filter((a) => {
     const matchesCat = categoryFilter === 'ALL' || a.category === categoryFilter;
@@ -44,14 +64,19 @@ export const AdminAIWarehousePage: React.FC = () => {
     return matchesCat && matchesSearch;
   });
 
-  const handleModerateAction = (id: string, action: 'approve' | 'flag' | 'delete') => {
+  const handleModerateAction = async (id: string, action: 'approve' | 'flag' | 'delete') => {
     const target = assetsList.find((a) => a.id === id);
     if (!target) return;
 
     if (action === 'delete') {
-      setAssetsList((prev) => prev.filter((a) => a.id !== id));
-      if (selectedAsset?.id === id) setSelectedAsset(null);
-      showToast(`Asset "${target.title}" removed from marketplace`, 'info');
+      try {
+        await apiClient.deleteWarehouseTemplate(id);
+        setAssetsList((prev) => prev.filter((a) => a.id !== id));
+        if (selectedAsset?.id === id) setSelectedAsset(null);
+        showToast(`Asset "${target.title}" deleted from MySQL`, 'info');
+      } catch (err: unknown) {
+        showToast(err instanceof Error ? err.message : 'Failed to delete asset.', 'error');
+      }
       return;
     }
 

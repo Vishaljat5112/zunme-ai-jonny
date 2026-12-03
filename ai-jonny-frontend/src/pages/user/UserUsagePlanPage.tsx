@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { NavLink } from 'react-router-dom';
 import {
   CreditCard,
@@ -12,15 +12,46 @@ import {
   ShieldCheck
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { apiClient } from '../../services/apiClient';
 import '../../styles/dashboard.css';
 
 export const UserUsagePlanPage: React.FC = () => {
   const { conversations, libraryItems, pricingPlans, showToast } = useApp();
+  const [usage, setUsage] = useState<Record<string, unknown> | null>(null);
+  const [activeSub, setActiveSub] = useState<Record<string, unknown> | null>(null);
 
-  const activePlan = pricingPlans.find((p) => p.isCurrent) || pricingPlans[1];
+  useEffect(() => {
+    let mounted = true;
+    Promise.allSettled([
+      apiClient.getMyUsage(),
+      apiClient.getMySubscription()
+    ]).then(([usageRes, subRes]) => {
+      if (!mounted) return;
+      if (usageRes.status === 'fulfilled' && usageRes.value.usage) {
+        setUsage(usageRes.value.usage);
+      }
+      if (subRes.status === 'fulfilled' && subRes.value.subscription) {
+        setActiveSub(subRes.value.subscription);
+      }
+    });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const currentPlanId = String(activeSub?.planId || activeSub?.plan_id || '');
+  const activePlan =
+    pricingPlans.find((p) => p.id === currentPlanId || p.isCurrent) || pricingPlans[1] || pricingPlans[0];
+
+  const conversationCount = Number(usage?.conversationsCount ?? usage?.totalConversations ?? conversations.length);
+  const messageOrSearchCount = Number(usage?.webSearchesCount ?? usage?.totalMessages ?? usage?.messagesCount ?? 0);
+  const libraryCount = Number(usage?.libraryItemsCount ?? libraryItems.length);
 
   const handleUpgrade = (planName: string) => {
-    showToast(`Redirecting to verified billing portal for ${planName}...`, 'info');
+    showToast(
+      `Stripe billing checkout for ${planName} is not configured in this environment. Contact an administrator to update your plan.`,
+      'info'
+    );
   };
 
   return (
@@ -55,7 +86,7 @@ export const UserUsagePlanPage: React.FC = () => {
             <MessageSquare size={16} color="#6E56CF" />
           </div>
           <div style={{ fontSize: '26px', fontWeight: '900', color: '#111625', marginBottom: '4px' }}>
-            {conversations.length} / Unlimited
+            {conversationCount} / Unlimited
           </div>
           <div style={{ fontSize: '12px', color: '#5F6B85', marginBottom: '16px' }}>
             Multi-turn LLM reasoning queries executed this billing period.
@@ -68,12 +99,12 @@ export const UserUsagePlanPage: React.FC = () => {
         <div className="glass-panel">
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px' }}>
             <span style={{ fontSize: '12px', fontWeight: '700', color: '#0284C7', textTransform: 'uppercase' }}>
-              Live Web Searches
+              Workspace Queries
             </span>
             <Search size={16} color="#0284C7" />
           </div>
           <div style={{ fontSize: '26px', fontWeight: '900', color: '#111625', marginBottom: '4px' }}>
-            14 / Unlimited
+            {messageOrSearchCount} / Unlimited
           </div>
           <div style={{ fontSize: '12px', color: '#5F6B85', marginBottom: '16px' }}>
             Real-time research briefs grounded with verified citations.
@@ -91,7 +122,7 @@ export const UserUsagePlanPage: React.FC = () => {
             <Database size={16} color="#059669" />
           </div>
           <div style={{ fontSize: '26px', fontWeight: '900', color: '#111625', marginBottom: '4px' }}>
-            {libraryItems.length * 24} KB / 10 GB
+            {libraryCount * 24} KB / 10 GB
           </div>
           <div style={{ fontSize: '12px', color: '#5F6B85', marginBottom: '16px' }}>
             Saved research briefs, marketing copy, and knowledge notes.

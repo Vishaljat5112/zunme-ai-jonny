@@ -65,8 +65,13 @@ export class SupportController {
     try {
       const pool = getPool();
       const { id } = req.params;
+      const userId = req.user?.id;
+      const userRole = (req.user?.role || 'USER').toUpperCase();
       const [tRows] = await pool.query('SELECT * FROM support_tickets WHERE id = ?', [id]);
       if (tRows.length === 0) {
+        return res.status(404).json({ success: false, error: 'Ticket not found.' });
+      }
+      if (userRole !== 'ADMIN' && userRole !== 'SUPER_ADMIN' && tRows[0].user_id !== userId) {
         return res.status(404).json({ success: false, error: 'Ticket not found.' });
       }
 
@@ -90,11 +95,19 @@ export class SupportController {
       const pool = getPool();
       const { id } = req.params;
       const { message } = req.body;
-      const senderId = req.user?.id || 'usr_creator';
-      const senderRole = req.user?.role || 'USER';
+      const senderId = req.user?.id;
+      const senderRole = (req.user?.role || 'USER').toUpperCase();
 
       if (!message || !message.trim()) {
         return res.status(400).json({ success: false, error: 'Message cannot be empty.' });
+      }
+
+      const [tRows] = await pool.query('SELECT user_id FROM support_tickets WHERE id = ?', [id]);
+      if (tRows.length === 0) {
+        return res.status(404).json({ success: false, error: 'Ticket not found.' });
+      }
+      if (senderRole !== 'ADMIN' && senderRole !== 'SUPER_ADMIN' && tRows[0].user_id !== senderId) {
+        return res.status(404).json({ success: false, error: 'Ticket not found.' });
       }
 
       const msgId = 'tmsg_' + crypto.randomBytes(6).toString('hex');

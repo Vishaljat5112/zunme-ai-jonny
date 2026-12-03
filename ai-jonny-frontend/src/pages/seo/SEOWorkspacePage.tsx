@@ -32,12 +32,62 @@ import {
   ArrowRight
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { apiClient } from '../../services/apiClient';
+import { aiService } from '../../services/aiService';
 import { SEOKeyword } from '../../types';
 import { CsvImportModal, exportToCsv } from '../../components/modals/CsvImportModal';
 import '../../styles/dashboard.css';
 
 export const SEOWorkspacePage: React.FC = () => {
-  const { seoKeywords, addSeoKeyword, deleteSeoKeyword, showToast, saveToLibrary } = useApp();
+  const { user, showToast, saveToLibrary } = useApp();
+  const [seoKeywords, setSeoKeywords] = useState<SEOKeyword[]>([]);
+
+  const loadSeoKeywords = React.useCallback(async () => {
+    if (!user) {
+      setSeoKeywords([]);
+      return;
+    }
+    try {
+      const res = await apiClient.getSeoKeywords();
+      setSeoKeywords((res.keywords || []) as unknown as SEOKeyword[]);
+    } catch {
+      setSeoKeywords([]);
+    }
+  }, [user]);
+
+  useEffect(() => {
+    loadSeoKeywords();
+  }, [loadSeoKeywords]);
+
+  const addSeoKeyword = async (kw: Omit<SEOKeyword, 'id'>) => {
+    try {
+      const res = await apiClient.createSeoKeyword({
+        keyword: kw.keyword,
+        searchVolume: kw.searchVolume,
+        difficulty: kw.difficulty,
+        difficultyScore: kw.difficultyScore,
+        cpc: kw.cpc,
+        intent: kw.intent,
+        status: kw.status
+      });
+      if (res.keyword) {
+        setSeoKeywords((prev) => [res.keyword as unknown as SEOKeyword, ...prev]);
+        showToast(`Tracked keyword "${kw.keyword}" in database`, 'success');
+      }
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Failed to save keyword.', 'error');
+    }
+  };
+
+  const deleteSeoKeyword = async (id: string) => {
+    try {
+      await apiClient.deleteSeoKeyword(id);
+      setSeoKeywords((prev) => prev.filter((k) => k.id !== id));
+      showToast('Keyword removed', 'info');
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Failed to delete keyword.', 'error');
+    }
+  };
   const { section } = useParams<{ section?: string }>();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -175,7 +225,7 @@ export const SEOWorkspacePage: React.FC = () => {
     externalSourcesCount: 18
   });
 
-  const handleRunCrawlerSimulation = (e?: React.FormEvent) => {
+  const handleRunCrawlerSimulation = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!crawlerUrl.trim()) {
       showToast('Please enter a target URL to crawl', 'warning');
@@ -183,85 +233,56 @@ export const SEOWorkspacePage: React.FC = () => {
     }
 
     setIsCrawling(true);
-    setTimeout(() => {
-      setIsCrawling(false);
-      const domainName = crawlerUrl.replace(/https?:\/\//, '').split('/')[0];
+    try {
+      const res = await apiClient.crawlSeoUrl(crawlerUrl.trim());
+      const crawl = (res.crawl || res.data || res) as Record<string, unknown>;
       setLastCrawledData({
-        url: crawlerUrl.trim(),
+        url: String(crawl.url || crawlerUrl.trim()),
         device: crawlerDevice,
-        httpStatus: 200,
-        renderTime: crawlerDevice === 'smartphone' ? '312ms' : '265ms',
-        userAgent:
-          crawlerDevice === 'smartphone'
-            ? 'Mozilla/5.0 (Linux; Android 14; Zunme-nTel-Smartphone/2.4) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36'
-            : crawlerDevice === 'desktop'
-            ? 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Zunme-nTel-Desktop/2.4 Chrome/128.0.0.0 Safari/537.36'
-            : 'Zunme-Eco/2.4 (Internal Ecosystem Link Auditor; +https://zunme.ai/ntel-crawler)',
-        title: crawlerUrl.includes('zunme')
-          ? 'Zunme AI — Unified Next-Generation Workspace for Ideas, Content & Discovery'
-          : `Live Page Analysis: ${domainName}`,
-        description: `Verified crawl telemetry for ${crawlerUrl}. Synthesized metadata, DOM hierarchy, and image alt-text extracted successfully.`,
-        canonical: crawlerUrl.trim(),
-        robots: 'index, follow, max-snippet:-1, max-image-preview:large',
-        viewportMeta: crawlerDevice === 'smartphone' ? 'width=device-width, initial-scale=1.0' : 'width=1440',
-        mobileFriendly: true,
-        h1: `Overview & Content Extraction: ${domainName}`,
-        h2List: [
-          'Primary Semantic Headings',
-          'Structured Product Specifications & Metadata',
-          'Image Grounding & Accessibility Attributes',
-          'Internal Routing & Link Nodes'
-        ],
-        wordCount: crawlerDevice === 'smartphone' ? 1280 : 1540,
-        readabilityScore: '86/100 (Pass)',
-        topicCluster: 'Digital Commerce & Technology > Web Discovery',
-        images: [
-          {
-            url: `${crawlerUrl}/assets/hero-banner.webp`,
-            alt: `Primary hero banner illustrating ${domainName} platform capabilities`,
-            dimensions: '1440 × 720',
-            format: 'WebP',
-            status: 'Pass (Descriptive & Accessible)'
-          },
-          {
-            url: `${crawlerUrl}/assets/feature-screenshot.png`,
-            alt: `Interactive user interface showing live data telemetry and controls`,
-            dimensions: '1024 × 640',
-            format: 'PNG',
-            status: 'Pass (Contextual)'
-          },
-          {
-            url: `${crawlerUrl}/assets/logo-mark.svg`,
-            alt: `Official brand mark and platform logo`,
-            dimensions: '200 × 50',
-            format: 'SVG',
-            status: 'Pass (Optimized)'
-          }
-        ],
-        internalLinksCount: 38,
-        externalSourcesCount: 14
+        httpStatus: Number(crawl.httpStatus || crawl.statusCode || 200),
+        renderTime: String(crawl.renderTime || `${crawl.latencyMs || '--'}ms`),
+        userAgent: String(crawl.userAgent || 'Zunme SSRF-Safe Crawler'),
+        title: String(crawl.title || 'No <title> tag detected'),
+        description: String(crawl.description || crawl.metaDescription || 'No meta description detected.'),
+        canonical: String(crawl.canonical || crawlerUrl.trim()),
+        robots: String(crawl.robots || 'Not specified'),
+        viewportMeta: String(crawl.viewport || 'Not specified'),
+        mobileFriendly: Boolean(crawl.mobileFriendly ?? true),
+        h1: String(crawl.h1 || (Array.isArray(crawl.h1List) ? crawl.h1List[0] : '') || 'None'),
+        h2List: Array.isArray(crawl.h2List) ? (crawl.h2List as string[]) : [],
+        wordCount: Number(crawl.wordCount || 0),
+        readabilityScore: String(crawl.readabilityScore || 'Measured from live DOM'),
+        topicCluster: String(crawl.topicCluster || 'Live Crawl'),
+        images: Array.isArray(crawl.images) ? (crawl.images as typeof lastCrawledData.images) : [],
+        internalLinksCount: Number(crawl.internalLinksCount || 0),
+        externalSourcesCount: Number(crawl.externalLinksCount || crawl.externalSourcesCount || 0)
       });
-      showToast(`Zunme nTel crawl completed: DOM rendered & alt-text extracted!`, 'success');
-    }, 750);
+      showToast('Live SSRF-safe crawl completed!', 'success');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Crawl failed or blocked by SSRF policy.';
+      showToast(msg, 'error');
+    } finally {
+      setIsCrawling(false);
+    }
   };
 
-  const handleAddKeyword = (e: React.FormEvent) => {
+  const handleAddKeyword = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newKeyword.trim()) return;
 
-    addSeoKeyword({
+    await addSeoKeyword({
       keyword: newKeyword.trim().toLowerCase(),
-      searchVolume: '12,400/mo',
+      searchVolume: 'N/A',
       difficulty: 'Moderate',
-      difficultyScore: 45,
-      cpc: '$2.80',
+      difficultyScore: 0,
+      cpc: 'N/A',
       intent: 'Commercial',
       status: 'Targeted'
     });
     setNewKeyword('');
   };
 
-  const handleGenerateSeoDraft = (e: React.FormEvent) => {
+  const handleGenerateSeoDraft = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!seoTargetKeyword.trim()) {
       showToast('Enter a target keyword first', 'warning');
@@ -269,28 +290,24 @@ export const SEOWorkspacePage: React.FC = () => {
     }
 
     setIsGeneratingSeo(true);
-    setTimeout(() => {
-      setGeneratedSeoDraft(
-        `# Comprehensive SEO Analysis: ${seoTargetKeyword}\n\n` +
-        `## 1. Executive Summary & Search Intent\n` +
-        `Target Keyword: **${seoTargetKeyword}** | Audience: ${seoAudience} | Tone: ${seoTone}\n\n` +
-        `Recent 2026 search behavior shows high commercial intent around ${seoTargetKeyword}. Users searching for this term prioritize verifiable data, real-time citation grounding, and actionable implementation workflows over generic overviews.\n\n` +
-        `## 2. Core Topical Entities & Semantic Keywords\n` +
-        `- Entity 1: Workflow unification and efficiency metrics\n` +
-        `- Entity 2: Live source citation verification\n` +
-        `- Entity 3: Creator asset management and reuse\n\n` +
-        `## 3. Recommended H2/H3 Heading Hierarchy\n` +
-        `- H2: Why Traditional Content Workflows Fail Modern Teams\n` +
-        `- H3: The Hidden Latency of Disconnected Research Tools\n` +
-        `- H2: Implementing a Unified Research-to-Draft Engine\n` +
-        `- H3: Grounding Every Paragraph in Live Citations\n\n` +
-        `## 4. Frequently Asked Questions (Schema Optimized)\n` +
-        `**Q: How does real-time citation integration impact organic rankings?**\n` +
-        `A: Search engine quality evaluators prioritize verifiable factual citations, rewarding pages with structured domain references and lower bounce rates.`
+    try {
+      const res = await aiService.generateCompletion(
+        `Target Keyword: ${seoTargetKeyword.trim()}\nContent Type: ${seoContentType}\nAudience: ${seoAudience}\nTone: ${seoTone}\n\nGenerate an SEO-structured content outline and draft.`,
+        {
+          systemPrompt: 'You are Zunme SEO Content Strategist. Output clean markdown headings and copy without fabricating search volume numbers.',
+          context: 'SEO_BUILDER'
+        }
       );
+      if (!res.success || !res.content) {
+        throw new Error(res.error || 'AI provider returned empty SEO draft.');
+      }
+      setGeneratedSeoDraft(res.content);
+      showToast('SEO Content Draft generated via Zunme AI!', 'success');
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'AI provider unavailable for SEO draft generation.', 'error');
+    } finally {
       setIsGeneratingSeo(false);
-      showToast('SEO content brief generated!', 'success');
-    }, 1200);
+    }
   };
 
   const handleSaveSeoDraft = () => {

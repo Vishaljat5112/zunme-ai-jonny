@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Users,
   Search,
@@ -10,12 +10,34 @@ import {
   AlertCircle
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { apiClient } from '../../services/apiClient';
+import { AdminUser } from '../../types';
 import '../../styles/dashboard.css';
 
 export const AdminUserManagementPage: React.FC = () => {
-  const { adminUsers, toggleUserStatus } = useApp();
+  const { showToast } = useApp();
+  const [adminUsers, setAdminUsers] = useState<AdminUser[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'SUSPENDED'>('ALL');
+
+  useEffect(() => {
+    apiClient.getAdminUsers()
+      .then((res) => setAdminUsers((res.users || []) as unknown as AdminUser[]))
+      .catch((err: unknown) => showToast(err instanceof Error ? err.message : 'Failed to load users.', 'error'));
+  }, [showToast]);
+
+  const toggleUserStatus = async (userId: string) => {
+    const target = adminUsers.find((u) => u.id === userId);
+    if (!target) return;
+    const nextStatus = target.status === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE';
+    try {
+      await apiClient.updateAdminUser(userId, { status: nextStatus });
+      setAdminUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, status: nextStatus } : u)));
+      showToast(`User ${target.email} is now ${nextStatus}`, 'success');
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Failed to update user status.', 'error');
+    }
+  };
 
   const filtered = adminUsers.filter((u) => {
     const matchesSearch =

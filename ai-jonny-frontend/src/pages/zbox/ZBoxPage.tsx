@@ -44,6 +44,7 @@ import {
   Copy
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { apiClient } from '../../services/apiClient';
 import './ZBoxPage.css';
 
 interface ZBoxMessage {
@@ -398,34 +399,67 @@ export const ZBoxPage: React.FC = () => {
     }
   };
 
-  const handleSendCompose = (e: React.FormEvent) => {
+  useEffect(() => {
+    apiClient.getMailAccounts().catch(() => {});
+    apiClient.getMailMessages().then((res) => {
+      if (Array.isArray(res.messages) && res.messages.length > 0) {
+        const dbMsgs: ZBoxMessage[] = res.messages.map((m) => ({
+          id: String(m.id),
+          sender: String(m.from_address || 'Workspace'),
+          email: String(m.to_address || ''),
+          subject: String(m.subject || '(No Subject)'),
+          snippet: String(m.snippet || ''),
+          body: String(m.body || ''),
+          timestamp: String(m.created_at || new Date().toISOString()).split('T')[0],
+          folder: m.folder_id === 'fld_drafts' ? 'drafts' : m.folder_id === 'fld_sent' ? 'sent' : 'inbox',
+          unread: !m.is_read,
+          starred: Boolean(m.is_starred),
+          hasAttachment: false
+        }));
+        setMessages(dbMsgs);
+        setSelectedMessage(dbMsgs[0]);
+      }
+    }).catch(() => {});
+  }, []);
+
+  const handleSendCompose = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!composeTo.trim() || !composeSubject.trim()) {
       showToast('Recipient and subject are required.', 'error');
       return;
     }
 
-    const newMsg: ZBoxMessage = {
-      id: `msg-${Date.now()}`,
-      sender: 'Me (Outbound)',
-      email: composeTo,
-      subject: composeSubject,
-      snippet: composeBody.slice(0, 80) + '...',
-      body: composeBody,
-      timestamp: 'Just now',
-      folder: 'sent',
-      unread: false,
-      starred: false,
-      hasAttachment: composeAttachAsset,
-      attachmentName: composeAttachAsset ? 'Zunme_AI_Asset_Export.zip' : undefined
-    };
-
-    setMessages(prev => [newMsg, ...prev]);
-    if (isEncryptedCompose) {
-      showToast(`🔒 Encrypted email dispatched securely to ${composeTo} via ZBox Zero-Knowledge Vault.`, 'success');
-    } else {
-      showToast(`Email dispatched to ${composeTo} via zBox (Demo Client).`, 'success');
+    try {
+      await apiClient.sendMailMessage({
+        toAddress: composeTo.trim(),
+        subject: composeSubject.trim(),
+        body: composeBody
+      });
+      showToast(`Email sent to ${composeTo} via SMTP!`, 'success');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'SMTP not configured; saved to Drafts.';
+      showToast(msg, 'warning');
+      // Refresh drafts from backend
+      apiClient.getMailMessages('drafts').then((res) => {
+        if (Array.isArray(res.messages)) {
+          const drafts: ZBoxMessage[] = res.messages.map((m) => ({
+            id: String(m.id),
+            sender: String(m.from_address || 'Me (Draft)'),
+            email: String(m.to_address || ''),
+            subject: String(m.subject || '(No Subject)'),
+            snippet: String(m.snippet || ''),
+            body: String(m.body || ''),
+            timestamp: 'Draft',
+            folder: 'drafts',
+            unread: false,
+            starred: false,
+            hasAttachment: false
+          }));
+          setMessages((prev) => [...drafts, ...prev.filter((p) => p.folder !== 'drafts')]);
+        }
+      }).catch(() => {});
     }
+
     setIsComposeOpen(false);
     setComposeTo('');
     setComposeSubject('');

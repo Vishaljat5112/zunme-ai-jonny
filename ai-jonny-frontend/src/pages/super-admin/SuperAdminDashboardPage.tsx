@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { NavLink } from 'react-router-dom';
 import {
   Users,
@@ -14,27 +14,54 @@ import {
   Cpu
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { apiClient } from '../../services/apiClient';
 import '../../styles/dashboard.css';
 
 export const SuperAdminDashboardPage: React.FC = () => {
-  const { adminUsers, auditLogs, pricingPlans, showToast } = useApp();
+  const { showToast } = useApp();
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [metrics, setMetrics] = useState<Record<string, unknown>>({});
+  const [auditLogs, setAuditLogs] = useState<Array<Record<string, unknown>>>([]);
+  const [pricingPlans, setPricingPlans] = useState<Array<{ activeSubscribers?: number; price?: string }>>([]);
 
-  // Derived high-level stats from active state
-  const totalUsers = adminUsers.length + 1420; // 1,420 base + active state
-  const activeUsers = adminUsers.filter((u) => u.status === 'ACTIVE').length + 1380;
-  const totalSubscribers = pricingPlans.reduce((acc, p) => acc + p.activeSubscribers, 0);
-  const estimatedMRR = pricingPlans.reduce((acc, p) => {
-    const numericPrice = parseInt(p.price.replace('$', ''), 10) || 0;
-    return acc + numericPrice * p.activeSubscribers;
-  }, 0);
+  const loadDashboard = React.useCallback(async () => {
+    try {
+      const [mRes, aRes, pRes] = await Promise.all([
+        apiClient.getAdminMetrics(),
+        apiClient.getAdminAuditLogs(),
+        apiClient.getAdminPlans()
+      ]);
+      setMetrics(mRes.metrics || {});
+      setAuditLogs((aRes.auditLogs || []) as Array<Record<string, unknown>>);
+      setPricingPlans((pRes.plans || []) as Array<{ activeSubscribers?: number; price?: string }>);
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Failed to load governance metrics.', 'error');
+    }
+  }, [showToast]);
 
-  const handleRunDiagnostics = () => {
+  useEffect(() => {
+    loadDashboard();
+  }, [loadDashboard]);
+
+  const totalUsers = Number(metrics.totalUsers ?? 0);
+  const activeUsers = Number(metrics.activeUsers ?? 0);
+  const totalSubscribers = pricingPlans.reduce((acc, p) => acc + Number(p.activeSubscribers || 0), 0);
+  const estimatedMRR = Number(metrics.estimatedMRR ?? 0);
+
+  const handleRunDiagnostics = async () => {
     setIsRefreshing(true);
-    setTimeout(() => {
+    try {
+      await loadDashboard();
+      const modRes = await apiClient.getModels();
+      showToast(
+        `Diagnostics complete: MySQL connected (${totalUsers} users). AI Provider (${modRes.provider}): ${modRes.available ? 'Online' : 'Offline'}.`,
+        modRes.available ? 'success' : 'warning'
+      );
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Diagnostics failed.', 'error');
+    } finally {
       setIsRefreshing(false);
-      showToast('System diagnostics complete: All core services operating at 99.98% uptime', 'success');
-    }, 900);
+    }
   };
 
   return (
@@ -79,7 +106,7 @@ export const SuperAdminDashboardPage: React.FC = () => {
           <div className="metric-value">{totalUsers.toLocaleString()}</div>
           <div className="metric-label">Total Registered Accounts</div>
           <div style={{ fontSize: '11px', color: '#94A3B8' }}>
-            {activeUsers.toLocaleString()} active / {adminUsers.filter((u) => u.status === 'SUSPENDED').length} suspended
+            {activeUsers.toLocaleString()} active / {Math.max(0, totalUsers - activeUsers).toLocaleString()} inactive
           </div>
         </div>
 
@@ -195,9 +222,15 @@ export const SuperAdminDashboardPage: React.FC = () => {
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-            {auditLogs.slice(0, 4).map((log) => (
+            {auditLogs.slice(0, 4).map((log, idx) => {
+              const logStatus = String(log.status || 'SUCCESS');
+              const logAction = String(log.action || 'SYSTEM_EVENT');
+              const logActor = String(log.actor || 'System');
+              const logResource = String(log.resource || 'Platform');
+              const logTs = String(log.timestamp || new Date().toISOString());
+              return (
               <div
-                key={log.id}
+                key={String(log.id || idx)}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
@@ -213,27 +246,28 @@ export const SuperAdminDashboardPage: React.FC = () => {
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px', overflow: 'hidden' }}>
                   <span
                     className={`status-chip ${
-                      log.status === 'SUCCESS' ? 'success' : log.status === 'WARNING' ? 'warning' : 'danger'
+                      logStatus === 'SUCCESS' ? 'success' : logStatus === 'WARNING' ? 'warning' : 'danger'
                     }`}
                     style={{ fontSize: '10px', padding: '2px 6px' }}
                   >
-                    {log.status}
+                    {logStatus}
                   </span>
                   <div style={{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
                     <span style={{ color: '#111625', fontWeight: '600', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                      {log.action.replace(/_/g, ' ')}
+                      {logAction.replace(/_/g, ' ')}
                     </span>
                     <span style={{ color: '#5F6B85', fontSize: '11px' }}>
-                      By {log.actor} • {log.resource}
+                      By {logActor} • {logResource}
                     </span>
                   </div>
                 </div>
 
                 <div style={{ fontSize: '11px', color: '#8C97B0', whiteSpace: 'nowrap', textAlign: 'right' }}>
-                  {new Date(log.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                  {new Date(logTs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       </div>
