@@ -18,6 +18,7 @@ build/
 data/*.sql
 ai-jonny-backend/data/*.sql
 !ai-jonny-backend/src/db/migrations/*.sql
+!ai-jonny-backend/src/db/migrations/pending/*.sql
 
 # Local Checkpoint Backups, Scratch & Test Artifacts
 **/backup_*_checkpoint/

@@ -1279,7 +1279,7 @@ export const BusinessWorkspacePage: React.FC = () => {
 
       {/* Tab: Brand Profile */}
       {activeTab === 'Brand Profile' && (
-        <div className="glass-panel" style={{ maxWidth: '820px', margin: '0 auto', width: '100%' }}>
+        <div className="glass-panel">
           <div className="panel-header" style={{ flexWrap: 'wrap', gap: '10px' }}>
             <div className="panel-title">Brand Voice &amp; Multi-Brand Management</div>
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>

@@ -7,6 +7,7 @@ node_modules
 *.sql
 data/*.sql
 !src/db/migrations/*.sql
+!src/db/migrations/pending/*.sql
 
 # Local uploads
 uploads/*

@@ -915,51 +915,51 @@ export const SocialSchedulerPage: React.FC = () => {
       {activeTab === 'queue' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-5)' }}>
           {/* Queue Statistics */}
-          <div className="cards-grid-4">
-            <div className="glass-panel">
-              <div style={{ fontSize: '12px', fontWeight: '700', color: '#6E56CF', textTransform: 'uppercase', marginBottom: '8px' }}>
+          <div className="cards-grid-4" style={{ alignItems: 'stretch' }}>
+            <div className="glass-panel" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+              <div style={{ fontSize: '11px', fontWeight: '700', color: '#6E56CF', textTransform: 'uppercase' }}>
                 Pending Queue
               </div>
-              <div style={{ fontSize: '28px', fontWeight: '900', color: '#111625' }}>
+              <div style={{ fontSize: '20px', fontWeight: '900', color: '#111625', lineHeight: 1.2 }}>
                 {queuedPosts.length} Posts
               </div>
-              <div style={{ fontSize: '12px', color: '#5F6B85', marginTop: '4px' }}>
+              <div style={{ fontSize: '11px', color: '#5F6B85', marginTop: 'auto', paddingTop: '2px' }}>
                 Ready for automated distribution
               </div>
             </div>
 
-            <div className="glass-panel">
-              <div style={{ fontSize: '12px', fontWeight: '700', color: '#059669', textTransform: 'uppercase', marginBottom: '8px' }}>
+            <div className="glass-panel" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+              <div style={{ fontSize: '11px', fontWeight: '700', color: '#059669', textTransform: 'uppercase' }}>
                 Published This Month
               </div>
-              <div style={{ fontSize: '28px', fontWeight: '900', color: '#111625' }}>
+              <div style={{ fontSize: '20px', fontWeight: '900', color: '#111625', lineHeight: 1.2 }}>
                 28 Broadcasts
               </div>
-              <div style={{ fontSize: '12px', color: '#5F6B85', marginTop: '4px' }}>
+              <div style={{ fontSize: '11px', color: '#5F6B85', marginTop: 'auto', paddingTop: '2px' }}>
                 100% successful API delivery
               </div>
             </div>
 
-            <div className="glass-panel">
-              <div style={{ fontSize: '12px', fontWeight: '700', color: '#0284C7', textTransform: 'uppercase', marginBottom: '8px' }}>
+            <div className="glass-panel" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+              <div style={{ fontSize: '11px', fontWeight: '700', color: '#0284C7', textTransform: 'uppercase' }}>
                 Next Broadcast
               </div>
-              <div style={{ fontSize: '20px', fontWeight: '900', color: '#111625' }}>
+              <div style={{ fontSize: '18px', fontWeight: '900', color: '#111625', lineHeight: 1.2 }}>
                 Tomorrow 09:00 AM
               </div>
-              <div style={{ fontSize: '12px', color: '#5F6B85', marginTop: '4px' }}>
+              <div style={{ fontSize: '11px', color: '#5F6B85', marginTop: 'auto', paddingTop: '2px' }}>
                 X &amp; LinkedIn synchronized
               </div>
             </div>
 
-            <div className="glass-panel">
-              <div style={{ fontSize: '12px', fontWeight: '700', color: '#D97706', textTransform: 'uppercase', marginBottom: '8px' }}>
+            <div className="glass-panel" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+              <div style={{ fontSize: '11px', fontWeight: '700', color: '#D97706', textTransform: 'uppercase' }}>
                 Optimal Time Sync
               </div>
-              <div style={{ fontSize: '28px', fontWeight: '900', color: '#111625' }}>
+              <div style={{ fontSize: '20px', fontWeight: '900', color: '#111625', lineHeight: 1.2 }}>
                 96% Score
               </div>
-              <div style={{ fontSize: '12px', color: '#5F6B85', marginTop: '4px' }}>
+              <div style={{ fontSize: '11px', color: '#5F6B85', marginTop: 'auto', paddingTop: '2px' }}>
                 Peak audience engagement timing
               </div>
             </div>

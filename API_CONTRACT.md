@@ -21,6 +21,7 @@
 | `GET /api/health` | `HealthController.check` | None / Ops | DB, upload dir, AI provider availability, queue metrics |
 | `GET /api/models` | `ModelController.listModels` | `aiService.getAvailableModels` | Available AI models |
 | `GET /api/images/health` | `ImageController.health` | `apiClient` (`ImageStudio`) | ComfyUI health status |
+| `GET /api/videos/health` | `VideoController.health` | `apiClient` (`VideoGenerationStudio`) | FastAPI gateway, GPU/CUDA, Redis, FFmpeg/FFprobe, upload limits |
 | `GET /api/images/file/:filename` *(Moved to §2.3 `requireAuth`)* | — | — | — |
 | `GET /api/charts/status` | `ChartsAdminController.getStatus` | `AppShell`, `Charts*` | `{ success, enabled, module }` |
 | `GET /api/crm/status` | `CrmController.getStatus` | `AppShell`, `BusinessWorkspacePage`, `AdminIntegrationsPage`, `SuperAdminSettingsPage` | `{ success, enabled, module }` |
@@ -56,6 +57,7 @@
 | **Creator / Support / Usage / Subs** | `/creator/*`, `/support/tickets*` (owner or Admin/SuperAdmin), `/usage/me`, `/usage/my`, `/usage/history`, `/subscriptions/me` | `apiClient` (`CreatorStudioPage`, `UserUsagePlanPage`, `UserHelpSupportPage`) | `creator_*`, `support_*`, `usage_records`, `user_subscriptions` |
 | **Warehouse Writes** | `POST/PATCH /warehouse/templates*`, `POST /warehouse/templates/:id/deploy`, `GET /warehouse/deployments` | `apiClient` (`AIWarehousePage`) | `warehouse_templates`, `user_template_deployments` |
 | **AI Gateway / Vision / Images / Knowledge / Integration Mgmt** | `/gateway/*`, `POST /ai/image/analyze`, `POST /images/generate`, `GET /images/file/:filename` (`requireAuth` + owner check), `/knowledge/*`, `/integration/list`, `/integration/:softwareId*` | `apiClient` (`ImageStudio`), `AiGenerate` | `library_items` (`IMAGE`), `knowledge_*`, `software_*` |
+| **Video Creation Studio (MP-03/04/05)** | `/videos/assets*`, `/videos/generate/text`, `/videos/generate/image`, `/videos/upload`, `/videos/jobs/:jobId*`, `/videos/assets/:assetId/stream` (JWT or `?st=` HMAC), `/videos/projects*`, `/videos/projects/:projectId/assets*`, `/videos/projects/:projectId/exports`, `/videos/exports/:exportId*` (`download`, `cancel`) | `apiClient` (`VideoGenerationStudio`, `VideoProjectManager`, `VideoProjectEditor`, `VideoPreview`) | `library_items` (`VIDEO`), `usage_records`; staged `010` (`video_projects`, `video_assets`, `video_jobs`, `video_exports`) |
 
 ### 2.4 Admin & Super Admin Endpoints (`requireRole`)
 | Method & Path | Required Role | Frontend Consumer |

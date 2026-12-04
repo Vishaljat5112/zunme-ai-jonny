@@ -223,6 +223,10 @@ export class LibraryController {
         const { filename: _f, promptId: _p, ...rest } = sanitizedMeta;
         sanitizedMeta = rest;
       }
+      if (contentType === 'VIDEO' && sanitizedMeta && typeof sanitizedMeta === 'object' && !Array.isArray(sanitizedMeta)) {
+        const { filename: _f, assetId: _a, engineStorageKey: _e, jobId: _j, ...rest } = sanitizedMeta;
+        sanitizedMeta = rest;
+      }
       const metaStr = sanitizedMeta ? JSON.stringify(sanitizedMeta) : null;
       const tagsStr = tags ? JSON.stringify(tags) : '[]';
 
@@ -345,6 +349,10 @@ export class LibraryController {
       let sanitizedMeta = sourceMetadata;
       if (existing[0].content_type === 'IMAGE' && sanitizedMeta && typeof sanitizedMeta === 'object' && !Array.isArray(sanitizedMeta)) {
         const { filename: _f, promptId: _p, ...rest } = sanitizedMeta;
+        sanitizedMeta = rest;
+      }
+      if (existing[0].content_type === 'VIDEO' && sanitizedMeta && typeof sanitizedMeta === 'object' && !Array.isArray(sanitizedMeta)) {
+        const { filename: _f, assetId: _a, engineStorageKey: _e, jobId: _j, ...rest } = sanitizedMeta;
         sanitizedMeta = rest;
       }
       const metaStr = sanitizedMeta !== undefined ? (sanitizedMeta ? JSON.stringify(sanitizedMeta) : null) : null;
