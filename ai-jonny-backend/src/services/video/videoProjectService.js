@@ -43,6 +43,21 @@ export async function checkLocalFfmpegAvailability() {
   return { ffmpegAvailable, ffprobeAvailable };
 }
 
+export async function checkVideoSchemaReady() {
+  const pool = getPool();
+  try {
+    const [rows] = await pool.query(
+      `SELECT COUNT(*) AS cnt
+       FROM information_schema.tables
+       WHERE table_schema = DATABASE()
+         AND table_name IN ('video_projects', 'video_assets', 'video_jobs', 'video_exports')`
+    );
+    return Number(rows[0]?.cnt || 0) === 4;
+  } catch {
+    return false;
+  }
+}
+
 function handleSchemaError(err) {
   if (err?.code === 'ER_NO_SUCH_TABLE') {
     throw new VideoProjectError(

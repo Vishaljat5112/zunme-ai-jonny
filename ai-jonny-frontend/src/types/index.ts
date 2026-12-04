@@ -261,6 +261,7 @@ export interface VideoHealthResponse {
     ffmpegAvailable: boolean;
     redisConnected: boolean;
     storageProvider: string;
+    schemaReady?: boolean;
   };
   upload: {
     maxVideoUploadMb: number;

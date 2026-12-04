@@ -6,6 +6,7 @@ interface ImageToVideoFormProps {
   models: VideoModelStatus[];
   projects?: VideoProject[];
   selectedProjectId?: string | null;
+  engineReady?: boolean;
   maxSourceImageMb: number;
   isSubmitting: boolean;
   onSubmit: (formData: FormData) => Promise<void>;
@@ -40,6 +41,7 @@ export const ImageToVideoForm: React.FC<ImageToVideoFormProps> = ({
   models,
   projects = [],
   selectedProjectId = null,
+  engineReady = false,
   maxSourceImageMb,
   isSubmitting,
   onSubmit
@@ -281,7 +283,8 @@ export const ImageToVideoForm: React.FC<ImageToVideoFormProps> = ({
       <button
         type="submit"
         className="btn btn-primary btn-block"
-        disabled={isSubmitting || !selectedFile || prompt.trim().length < 3}
+        disabled={!engineReady || isSubmitting || !selectedFile || prompt.trim().length < 3}
+        title={!engineReady ? 'Requires self-hosted FastAPI Video AI Engine with GPU CUDA & Redis online' : undefined}
         style={{ padding: '12px', justifyContent: 'center' }}
       >
         {isSubmitting ? (
@@ -292,10 +295,15 @@ export const ImageToVideoForm: React.FC<ImageToVideoFormProps> = ({
         ) : (
           <>
             <ImageIcon size={15} />
-            <span>Generate Video from Image</span>
+            <span>{engineReady ? 'Generate Video from Image' : 'GPU Engine Offline (I2V Unavailable)'}</span>
           </>
         )}
       </button>
+      {!engineReady && (
+        <div style={{ fontSize: '11.5px', color: '#92400E', lineHeight: 1.4 }}>
+          Image-to-Video requires a running FastAPI GPU worker (CUDA + Redis + FFmpeg).
+        </div>
+      )}
     </form>
   );
 };
