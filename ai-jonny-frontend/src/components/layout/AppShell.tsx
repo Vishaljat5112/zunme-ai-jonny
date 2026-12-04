@@ -22,6 +22,7 @@ import {
   LogOut,
   Trash2,
   ChevronDown,
+  ChevronRight,
   ArrowLeft,
   BarChart2,
   Target,
@@ -43,6 +44,7 @@ import {
   Bot,
   Globe,
   FileSpreadsheet,
+  FileText,
   Code
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
@@ -69,6 +71,7 @@ export const AppShell: React.FC = () => {
   const [chartsModuleEnabled, setChartsModuleEnabled] = useState(true);
   const [crmModuleEnabled, setCrmModuleEnabled] = useState(true);
   const location = useLocation();
+  const [officeSectionOpen, setOfficeSectionOpen] = useState<boolean>(() => location.pathname.startsWith('/user/office'));
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -786,6 +789,35 @@ export const AppShell: React.FC = () => {
                 <FileSpreadsheet size={17} />
                 <span>Data & Spreadsheets</span>
               </NavLink>
+
+              {/* Expandable AI Lytics for Office Section */}
+              <div style={{ marginTop: '4px' }}>
+                <button
+                  type="button"
+                  className={`sidebar-nav-item ${location.pathname.startsWith('/user/office') ? 'active' : ''}`}
+                  style={{ width: '100%', justifyContent: 'space-between', background: 'transparent', border: 'none', cursor: 'pointer' }}
+                  onClick={() => setOfficeSectionOpen((prev) => !prev)}
+                  aria-expanded={officeSectionOpen}
+                >
+                  <span style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                    <FileText size={17} />
+                    <span>AI Lytics for Office</span>
+                  </span>
+                  {officeSectionOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                </button>
+                {officeSectionOpen && (
+                  <div style={{ paddingLeft: '20px', display: 'flex', flexDirection: 'column', gap: '2px', marginTop: '2px' }}>
+                    <NavLink
+                      to="/user/office/word-processor"
+                      className={({ isActive }) => `sidebar-nav-item ${isActive ? 'active' : ''}`}
+                      onClick={() => setMobileMenuOpen(false)}
+                    >
+                      <FileText size={15} />
+                      <span>Word Processor</span>
+                    </NavLink>
+                  </div>
+                )}
+              </div>
 
               <NavLink
                 to="/user/charts"

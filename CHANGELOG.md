@@ -1,5 +1,15 @@
 # Zunme AI — Changelog
 
+## 2026-12-03 — AI Lytics for Office: Word Processor (Steps 1–6)
+
+### Completed & Verified (`feature/word-processor-tiptap`)
+- **Step 1–3 (Tiptap Core, Ribbon & Page Layout):** Replaced `contentEditable`/`execCommand` in `DocumentCanvas.tsx` with free MIT Tiptap 3.35.1 (`StarterKit`, `Underline`, `Highlight`, `TextStyle`, `Color`, `FontFamily`, `TextAlign`, `Subscript`, `Superscript`, `Table*`, `Image`, `Link`, `PageBreak`, plus custom `FontSize` & `ParagraphLayout`); added Word-style 6-tab ribbon (`File`, `Home`, `Insert`, `Layout`, `Review`, `AI Tools`), expandable `"AI Lytics for Office"` sidebar (`AppShell.tsx`), `/user/office/word-processor` route (`App.tsx`), Page Setup (`A4`/`A3`/`A5`/`Letter`/`Legal`, Portrait/Landscape, margins, ruler), headers/footers/page numbering, Zoom (`50%`–`200%`), Full Screen, and Print Preview.
+- **Step 4 (Persistence, Auto-Save, Attachments & My Library):** Reused `library_items` (`contentType: 'OFFICE'`, `officeSubtype: 'WORD_PROCESSOR'`, `version: 1` JSON) and `/api/attachments/*` via `storageService.ts`; implemented `New`, `My Documents`, `Open`, `Save`, `Save As`, `Rename`, `Duplicate`, `Delete`, debounced auto-save, `localStorage` user-scoped recovery, safe logout cleanup, authenticated image hydration, and My Library `"Open in Word Processor"` integration (`LibraryPage.tsx`).
+- **Step 5 (Document Import/Export & Security):** Built `documentConverter.ts` using `mammoth`, `docx`, `jszip`, `pdfjs-dist`, `jspdf`, and `dompurify` for DOCX, ODT, PDF (editable text extraction), Markdown, TXT, and HTML import/export with magic-byte checks, pre-decompression ZIP-bomb limits (`20 MB` / `500` entries / `50 MB`), XXE (`DOCTYPE`/`ENTITY`) rejection, path-traversal blocking, and `DOMPurify` XSS sanitization.
+- **Step 6 (AI Assistant UI, 409 Conflict Protection & Final Verification):** Added collapsible `WordProcessorAiPanel.tsx` + provider-independent `aiAssistantTypes.ts` (14 actions, disabled/honest until AI Gateway connection); added server-side `409 Conflict` optimistic concurrency in `libraryController.js` (`expectedUpdatedAt` / `forceOverwrite`); verified `tsc && vite build` (`0` errors, `2562` modules), `409` conflict/isolation/regression APIs, Unicode DOCX/ODT round-trips, mobile responsiveness, and `4/4` regression routes (`/user/builders`, `/user/library`, `/user/charts`, `/business/crm`).
+
+---
+
 ## 2026-12-03 — Batch 7: Final Project Integration, Security & Connectivity Closure
 
 ### Completed & Verified

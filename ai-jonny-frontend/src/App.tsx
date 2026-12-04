@@ -52,6 +52,7 @@ import { ZBoxPage } from './pages/zbox/ZBoxPage';
 import { AdOnboardingWizard } from './pages/ads/AdOnboardingWizard';
 import { AdFormatBuildersPage } from './pages/ads/AdFormatBuildersPage';
 import { MVPPlatformsWorkspacePage } from './pages/mvp/MVPPlatformsWorkspacePage';
+import { DocumentEditorPage } from './pages/studio/DocumentEditorPage';
 
 // EgoLytics BFOV Charts Feature Suite (Phase 1)
 import { ChartsOverviewPage } from './pages/charts/ChartsOverviewPage';
@@ -131,6 +132,22 @@ export const App: React.FC = () => {
             <Route path="support" element={<UserHelpSupportPage />} />
             <Route path="spreadsheets" element={<DataSpreadsheetsPage />} />
             <Route path="data-spreadsheets" element={<Navigate to="/user/spreadsheets" replace />} />
+            <Route
+              path="office/word-processor"
+              element={
+                <ProtectedRoute>
+                  <DocumentEditorPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="office/word-processor/:documentId"
+              element={
+                <ProtectedRoute>
+                  <DocumentEditorPage />
+                </ProtectedRoute>
+              }
+            />
             <Route path="agents" element={<CustomAgentsPage />} />
             <Route path="custom-gpts" element={<Navigate to="/user/agents" replace />} />
             <Route path="coding" element={<CodingDevStudioPage />} />

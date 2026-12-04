@@ -736,9 +736,12 @@ class ApiClient {
 
   public async updateLibraryItem(
     id: string,
-    updates: Partial<Pick<SavedLibraryItem, 'title' | 'content' | 'previewText' | 'folderId' | 'tags' | 'sourceMetadata'>>
-  ): Promise<{ success: boolean; id: string }> {
-    return this.request<{ success: boolean; id: string }>(`/library/${encodeURIComponent(id)}`, {
+    updates: Partial<Pick<SavedLibraryItem, 'title' | 'content' | 'previewText' | 'folderId' | 'tags' | 'sourceMetadata'>> & {
+      expectedUpdatedAt?: string;
+      forceOverwrite?: boolean;
+    }
+  ): Promise<{ success: boolean; id: string; updatedAt?: string }> {
+    return this.request<{ success: boolean; id: string; updatedAt?: string }>(`/library/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: JSON.stringify(updates)
     });
