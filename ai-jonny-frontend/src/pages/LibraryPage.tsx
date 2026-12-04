@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { NavLink } from 'react-router-dom';
+import { NavLink, useNavigate } from 'react-router-dom';
 import {
   Search,
   Bookmark,
@@ -16,13 +16,15 @@ import {
   FolderPlus,
   Plus,
   Pencil,
-  RefreshCw
+  RefreshCw,
+  FileEdit
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { LibraryCategory, SavedLibraryItem } from '../types';
 import './LibraryPage.css';
 
 export const LibraryPage: React.FC = () => {
+  const navigate = useNavigate();
   const {
     user,
     libraryItems,
@@ -499,6 +501,18 @@ export const LibraryPage: React.FC = () => {
                   <Eye size={13} />
                   <span>View</span>
                 </button>
+
+                {item.contentType === 'OFFICE' &&
+                  ((item.sourceMetadata as Record<string, unknown> | undefined)?.officeSubtype === 'WORD_PROCESSOR' ||
+                    item.tags?.includes('WordProcessor')) && (
+                    <button
+                      className="btn btn-primary btn-sm"
+                      onClick={() => navigate(`/user/office/word-processor/${item.id}`)}
+                    >
+                      <FileEdit size={13} />
+                      <span>Open in Word Processor</span>
+                    </button>
+                  )}
 
                 <div className="flex items-center gap-1">
                   <button

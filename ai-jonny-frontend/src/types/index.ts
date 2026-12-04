@@ -100,6 +100,7 @@ export interface SavedLibraryItem {
   sourceMetadata?: SearchSource[] | Record<string, unknown>;
   tags?: string[];
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface ToastMessage {

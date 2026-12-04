@@ -1,6 +1,54 @@
 import { getPool } from '../db/pool.js';
 import crypto from 'crypto';
 
+function isSafeMediaUrl(url) {
+  if (!url || typeof url !== 'string') return true;
+  const trimmed = url.trim().toLowerCase();
+  if (trimmed.startsWith('javascript:') || trimmed.startsWith('vbscript:') || trimmed.startsWith('data:text/html')) {
+    return false;
+  }
+  return true;
+}
+
+function validateTiptapNodeSafe(node) {
+  if (!node || typeof node !== 'object') return true;
+  if (node.type === 'image' && node.attrs && !isSafeMediaUrl(node.attrs.src)) {
+    return false;
+  }
+  if (Array.isArray(node.marks)) {
+    for (const m of node.marks) {
+      if (m?.type === 'link' && m.attrs && !isSafeMediaUrl(m.attrs.href)) {
+        return false;
+      }
+    }
+  }
+  if (Array.isArray(node.content)) {
+    for (const child of node.content) {
+      if (!validateTiptapNodeSafe(child)) return false;
+    }
+  }
+  return true;
+}
+
+function validateWordProcessorContent(content) {
+  if (typeof content !== 'string' || Buffer.byteLength(content, 'utf8') > 2 * 1024 * 1024) {
+    return 'Word Processor document exceeds 2MB size limit.';
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(content);
+  } catch {
+    return 'Invalid JSON format for Word Processor document.';
+  }
+  if (!parsed || typeof parsed !== 'object' || parsed.version !== 1 || parsed.tiptapDoc?.type !== 'doc' || typeof parsed.pageSettings !== 'object') {
+    return 'Malformed Word Processor payload: version 1, tiptapDoc, and pageSettings are required.';
+  }
+  if (!validateTiptapNodeSafe(parsed.tiptapDoc)) {
+    return 'Unsafe URL detected in document links or images.';
+  }
+  return null;
+}
+
 export class LibraryController {
   /**
    * GET /api/library
@@ -33,7 +81,7 @@ export class LibraryController {
         params.push(wild, wild, wild);
       }
 
-      query += ' ORDER BY created_at DESC';
+      query += ' ORDER BY updated_at DESC, created_at DESC';
 
       const [rows] = await pool.query(query, params);
 
@@ -52,7 +100,8 @@ export class LibraryController {
           folderId: r.folder_id,
           sourceMetadata,
           tags,
-          createdAt: r.created_at
+          createdAt: r.created_at,
+          updatedAt: r.updated_at
         };
       });
 
@@ -99,7 +148,8 @@ export class LibraryController {
           previewText: r.preview_text,
           sourceMetadata,
           tags,
-          createdAt: r.created_at
+          createdAt: r.created_at,
+          updatedAt: r.updated_at
         }
       });
     } catch (err) {
@@ -149,6 +199,13 @@ export class LibraryController {
         }
       }
 
+      if (contentType === 'OFFICE' && sourceMetadata?.officeSubtype === 'WORD_PROCESSOR') {
+        const wpErr = validateWordProcessorContent(content);
+        if (wpErr) {
+          return res.status(400).json({ success: false, error: wpErr });
+        }
+      }
+
       if (folderId) {
         const [folderRows] = await pool.query(
           'SELECT id FROM library_folders WHERE id = ? AND user_id = ? LIMIT 1',
@@ -179,6 +236,7 @@ export class LibraryController {
         [id, userId, folderId || null, title, contentType || 'TEXT', content, safePreview, metaStr, tagsStr]
       );
 
+      const nowIso = new Date().toISOString();
       return res.status(201).json({
         success: true,
         item: {
@@ -187,7 +245,10 @@ export class LibraryController {
           contentType: contentType || 'TEXT',
           content,
           previewText: safePreview,
-          createdAt: new Date().toISOString()
+          sourceMetadata: sanitizedMeta || null,
+          tags: tags || [],
+          createdAt: nowIso,
+          updatedAt: nowIso
         }
       });
     } catch (err) {
@@ -207,12 +268,26 @@ export class LibraryController {
       }
       const userId = req.user.id;
       const { id } = req.params;
-      const { title, content, previewText, folderId, sourceMetadata, tags } = req.body;
+      const { title, content, previewText, folderId, sourceMetadata, tags, expectedUpdatedAt, forceOverwrite } = req.body;
 
       // Check existing item and verify chart module availability
       const [existing] = await pool.query('SELECT * FROM library_items WHERE id = ? AND user_id = ?', [id, userId]);
       if (existing.length === 0) {
         return res.status(404).json({ success: false, error: 'Library item not found or unauthorized.' });
+      }
+
+      // Server-side optimistic concurrency check against silent overwrites
+      if (expectedUpdatedAt && !forceOverwrite && existing[0].updated_at) {
+        const expectedMs = new Date(expectedUpdatedAt).getTime();
+        const serverMs = new Date(existing[0].updated_at).getTime();
+        if (Number.isFinite(expectedMs) && Number.isFinite(serverMs) && Math.abs(serverMs - expectedMs) > 1000) {
+          return res.status(409).json({
+            success: false,
+            conflict: true,
+            serverUpdatedAt: existing[0].updated_at,
+            error: 'Document was modified in another session. Reload or confirm overwrite.'
+          });
+        }
       }
 
       if (existing[0].content_type === 'CHART') {
@@ -244,6 +319,19 @@ export class LibraryController {
           }
         } catch {
           return res.status(400).json({ success: false, error: 'Invalid JSON format for chart specification.' });
+        }
+      }
+
+      // Validate Word Processor payload when updating a WORD_PROCESSOR OFFICE item
+      if (existing[0].content_type === 'OFFICE' && content) {
+        let existingMeta = null;
+        try { existingMeta = JSON.parse(existing[0].source_metadata); } catch {}
+        const targetSubtype = sourceMetadata?.officeSubtype || existingMeta?.officeSubtype;
+        if (targetSubtype === 'WORD_PROCESSOR') {
+          const wpErr = validateWordProcessorContent(content);
+          if (wpErr) {
+            return res.status(400).json({ success: false, error: wpErr });
+          }
         }
       }
 
@@ -296,7 +384,8 @@ export class LibraryController {
         return res.status(404).json({ success: false, error: 'Library item not found or unauthorized.' });
       }
 
-      return res.status(200).json({ success: true, id });
+      const [updatedRows] = await pool.query('SELECT updated_at FROM library_items WHERE id = ? AND user_id = ?', [id, userId]);
+      return res.status(200).json({ success: true, id, updatedAt: updatedRows[0]?.updated_at || new Date().toISOString() });
     } catch (err) {
       return res.status(500).json({ success: false, error: err.message });
     }
