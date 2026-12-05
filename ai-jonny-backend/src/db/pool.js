@@ -19,6 +19,10 @@ export function getPool() {
       timezone: '+00:00', // Consistent UTC handling
       dateStrings: false
     });
+    // Ensure every MySQL session also uses UTC so TIMESTAMP columns match timezone '+00:00'
+    pool.pool?.on('connection', (connection) => {
+      connection.query("SET time_zone = '+00:00'");
+    });
   }
   return pool;
 }

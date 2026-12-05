@@ -700,16 +700,24 @@ export async function exportToDocxBlob(
     } else if (n.type === 'image' && typeof n.attrs?.src === 'string') {
       const img = await resolveImageBytes(n.attrs.src);
       if (img) {
+        const rawW = typeof n.attrs?.width === 'string' ? n.attrs.width : '420px';
+        const pxW = rawW.endsWith('%')
+          ? Math.round((parseInt(rawW, 10) || 100) * 4.5)
+          : Math.max(48, Math.min(560, parseInt(rawW, 10) || 420));
+        const rawH = typeof n.attrs?.height === 'string' ? parseInt(n.attrs.height, 10) : 0;
+        const pxH = rawH > 0 ? Math.max(36, Math.min(700, rawH)) : Math.round(pxW * 0.62);
+        const imgRun = new ImageRun({
+          data: img.bytes,
+          type: img.ext,
+          transformation: { width: pxW, height: pxH }
+        });
+        const imgHref = typeof n.attrs?.href === 'string' ? n.attrs.href : '';
         children.push(
           new Paragraph({
             alignment: mapDocxAlign(n.attrs?.align),
-            children: [
-              new ImageRun({
-                data: img.bytes,
-                type: img.ext,
-                transformation: { width: 420, height: 260 }
-              })
-            ]
+            children: imgHref
+              ? [new ExternalHyperlink({ link: imgHref, children: [imgRun] })]
+              : [imgRun]
           })
         );
       }
@@ -784,21 +792,32 @@ export async function exportToDocxBlob(
               })
             }
           : undefined,
-        footers: pageSettings.footerEnabled
-          ? {
-              default: new Footer({
-                children: [
-                  new Paragraph({
-                    alignment: mapDocxAlign(pageSettings.footerAlign),
-                    children: [
-                      new TextRun(footerText + (pageSettings.showPageNumbers ? '   Page ' : '')),
-                      ...(pageSettings.showPageNumbers ? [new TextRun({ children: [PageNumber.CURRENT] })] : [])
-                    ]
-                  })
-                ]
-              })
-            }
-          : undefined,
+        footers:
+          pageSettings.footerEnabled || pageSettings.showPageNumbers
+            ? {
+                default: new Footer({
+                  children: [
+                    new Paragraph({
+                      alignment: mapDocxAlign(pageSettings.footerAlign),
+                      children: [
+                        ...(pageSettings.footerEnabled
+                          ? [new TextRun(footerText + (pageSettings.showPageNumbers ? '   Page ' : ''))]
+                          : pageSettings.showPageNumbers
+                          ? [new TextRun('Page ')]
+                          : []),
+                        ...(pageSettings.showPageNumbers
+                          ? [
+                              new TextRun({ children: [PageNumber.CURRENT] }),
+                              new TextRun(' of '),
+                              new TextRun({ children: [PageNumber.TOTAL_PAGES] })
+                            ]
+                          : [])
+                      ]
+                    })
+                  ]
+                })
+              }
+            : undefined,
         children
       }
     ]
@@ -826,6 +845,19 @@ export async function exportToOdtBlob(
   ];
 
   let picCounter = 0;
+  const dynamicTextStyles = new Map<string, string>();
+
+  const registerColorStyle = (prefix: 'T_COL' | 'T_BG', prop: 'fo:color' | 'fo:background-color', hex: string): string => {
+    const safeHex = hex.replace(/[^#0-9a-fA-F]/g, '').toLowerCase();
+    const styleName = `${prefix}_${safeHex.replace('#', '')}`;
+    if (!dynamicTextStyles.has(styleName)) {
+      dynamicTextStyles.set(
+        styleName,
+        `<style:style style:name="${styleName}" style:family="text"><style:text-properties ${prop}="${safeHex}"/></style:style>`
+      );
+    }
+    return styleName;
+  };
 
   const renderInlineXml = (nodes?: TiptapNode[]): string => {
     let out = '';
@@ -837,6 +869,16 @@ export async function exportToOdtBlob(
       if (!n.text) continue;
       let chunk = escapeXml(n.text);
       const marks = n.marks || [];
+      const textStyle = marks.find((m) => m.type === 'textStyle')?.attrs;
+      const highlight = marks.find((m) => m.type === 'highlight')?.attrs;
+      if (typeof textStyle?.color === 'string' && /^#[0-9a-fA-F]{3,6}$/.test(textStyle.color)) {
+        const sName = registerColorStyle('T_COL', 'fo:color', textStyle.color);
+        chunk = `<text:span text:style-name="${sName}">${chunk}</text:span>`;
+      }
+      if (typeof highlight?.color === 'string' && /^#[0-9a-fA-F]{3,6}$/.test(highlight.color)) {
+        const sName = registerColorStyle('T_BG', 'fo:background-color', highlight.color);
+        chunk = `<text:span text:style-name="${sName}">${chunk}</text:span>`;
+      }
       if (marks.some((m) => m.type === 'bold')) chunk = `<text:span text:style-name="T_BOLD">${chunk}</text:span>`;
       if (marks.some((m) => m.type === 'italic')) chunk = `<text:span text:style-name="T_ITALIC">${chunk}</text:span>`;
       if (marks.some((m) => m.type === 'underline')) chunk = `<text:span text:style-name="T_UNDERLINE">${chunk}</text:span>`;
@@ -872,9 +914,20 @@ export async function exportToOdtBlob(
         const picPath = `Pictures/image_${picCounter}.${img.ext}`;
         zip.file(picPath, img.bytes);
         manifestEntries.push(`<manifest:file-entry manifest:full-path="${picPath}" manifest:media-type="${img.mime}"/>`);
-        bodyParts.push(
-          `<text:p><draw:frame draw:name="Image${picCounter}" svg:width="12cm" svg:height="8cm"><draw:image xlink:href="${picPath}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame></text:p>`
-        );
+        const rawW = typeof n.attrs?.width === 'string' ? n.attrs.width : '420px';
+        const pxW = rawW.endsWith('%')
+          ? Math.round((parseInt(rawW, 10) || 100) * 4.5)
+          : Math.max(48, Math.min(560, parseInt(rawW, 10) || 420));
+        const rawH = typeof n.attrs?.height === 'string' ? parseInt(n.attrs.height, 10) : 0;
+        const pxH = rawH > 0 ? Math.max(36, Math.min(700, rawH)) : Math.round(pxW * 0.62);
+        const wCm = ((pxW * 2.54) / 96).toFixed(2);
+        const hCm = ((pxH * 2.54) / 96).toFixed(2);
+        const frameXml = `<draw:frame draw:name="Image${picCounter}" svg:width="${wCm}cm" svg:height="${hCm}cm"><draw:image xlink:href="${picPath}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>`;
+        const imgHref = typeof n.attrs?.href === 'string' ? n.attrs.href : '';
+        const wrapped = imgHref
+          ? `<draw:a xlink:type="simple" xlink:href="${escapeXml(imgHref)}">${frameXml}</draw:a>`
+          : frameXml;
+        bodyParts.push(`<text:p>${wrapped}</text:p>`);
       }
     } else if (n.type === 'table') {
       const rowsXml = (n.content || [])
@@ -896,6 +949,7 @@ export async function exportToOdtBlob(
     <style:style style:name="T_ITALIC" style:family="text"><style:text-properties fo:font-style="italic"/></style:style>
     <style:style style:name="T_UNDERLINE" style:family="text"><style:text-properties style:text-underline-style="solid"/></style:style>
     <style:style style:name="P_PAGE_BREAK" style:family="paragraph"><style:paragraph-properties fo:break-after="page"/></style:style>
+    ${Array.from(dynamicTextStyles.values()).join('\n    ')}
   </office:automatic-styles>
   <office:body><office:text>${bodyParts.join('')}</office:text></office:body>
 </office:document-content>`;
@@ -906,6 +960,9 @@ export async function exportToOdtBlob(
   const footerTxt = pageSettings.footerEnabled
     ? escapeXml(formatHeaderFooterText(pageSettings.footerText, { title, author: pageSettings.author, page: 1, pages: 1 }))
     : '';
+  const odtPageNumXml = pageSettings.showPageNumbers
+    ? `${footerTxt ? ' — ' : ''}Page <text:page-number text:select-page="current"/> of <text:page-count/>`
+    : '';
 
   const stylesXml = `<?xml version="1.0" encoding="UTF-8"?>
 <office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.2">
@@ -913,11 +970,13 @@ export async function exportToOdtBlob(
     <style:page-layout style:name="pm1">
       <style:page-layout-properties fo:page-width="${pageW}mm" fo:page-height="${pageH}mm" fo:margin-top="${pageSettings.margins.top}mm" fo:margin-right="${pageSettings.margins.right}mm" fo:margin-bottom="${pageSettings.margins.bottom}mm" fo:margin-left="${pageSettings.margins.left}mm" style:print-orientation="${pageSettings.orientation}"/>
     </style:page-layout>
+    <style:style style:name="P_HDR_ALIGN" style:family="paragraph"><style:paragraph-properties fo:text-align="${pageSettings.headerAlign}"/></style:style>
+    <style:style style:name="P_FTR_ALIGN" style:family="paragraph"><style:paragraph-properties fo:text-align="${pageSettings.footerAlign}"/></style:style>
   </office:automatic-styles>
   <office:master-styles>
     <style:master-page style:name="Standard" style:page-layout-name="pm1">
-      ${headerTxt ? `<style:header><text:p>${headerTxt}</text:p></style:header>` : ''}
-      ${footerTxt ? `<style:footer><text:p>${footerTxt}</text:p></style:footer>` : ''}
+      ${headerTxt ? `<style:header><text:p text:style-name="P_HDR_ALIGN">${headerTxt}</text:p></style:header>` : ''}
+      ${pageSettings.footerEnabled || pageSettings.showPageNumbers ? `<style:footer><text:p text:style-name="P_FTR_ALIGN">${footerTxt}${odtPageNumXml}</text:p></style:footer>` : ''}
     </style:master-page>
   </office:master-styles>
 </office:document-styles>`;
@@ -964,6 +1023,73 @@ export async function exportToPdfBlob(
     }
   };
 
+  const parseHexRgb = (hex?: unknown): [number, number, number] => {
+    if (typeof hex !== 'string') return [17, 22, 37];
+    const m = hex.trim().match(/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/);
+    if (!m) return [17, 22, 37];
+    let raw = m[1];
+    if (raw.length === 3) raw = raw.split('').map((c) => c + c).join('');
+    return [parseInt(raw.slice(0, 2), 16), parseInt(raw.slice(2, 4), 16), parseInt(raw.slice(4, 6), 16)];
+  };
+
+  const renderPdfInlineParagraph = (
+    nodes: TiptapNode[] | undefined,
+    startX: number,
+    availW: number,
+    fontSize: number,
+    lineHeightMm: number,
+    baseStyle: 'normal' | 'bold' | 'italic' = 'normal'
+  ) => {
+    if (!nodes || nodes.length === 0) return;
+    pdf.setFontSize(fontSize);
+    let cursorX = startX;
+    ensureSpace(lineHeightMm);
+
+    const drawSegment = (text: string, colorRgb: [number, number, number], fontStyle: string, linkHref?: string) => {
+      pdf.setFont('helvetica', fontStyle);
+      pdf.setTextColor(colorRgb[0], colorRgb[1], colorRgb[2]);
+      const tokens = text.split(/(\s+)/);
+      for (const tok of tokens) {
+        if (!tok) continue;
+        const w = pdf.getTextWidth(tok);
+        if (cursorX > startX && cursorX + w > startX + availW && tok.trim()) {
+          y += lineHeightMm;
+          ensureSpace(lineHeightMm);
+          cursorX = startX;
+        }
+        if (cursorX === startX && !tok.trim()) continue;
+        pdf.text(tok, cursorX, y);
+        if (linkHref && tok.trim()) {
+          pdf.link(cursorX, y - lineHeightMm * 0.75, w, lineHeightMm, { url: linkHref });
+        }
+        cursorX += w;
+      }
+    };
+
+    for (const child of nodes) {
+      if (child.type === 'hardBreak') {
+        y += lineHeightMm;
+        ensureSpace(lineHeightMm);
+        cursorX = startX;
+        continue;
+      }
+      if (!child.text) continue;
+      const marks = child.marks || [];
+      const isBold = baseStyle === 'bold' || marks.some((m) => m.type === 'bold');
+      const isItalic = baseStyle === 'italic' || marks.some((m) => m.type === 'italic');
+      const styleStr = isBold && isItalic ? 'bolditalic' : isBold ? 'bold' : isItalic ? 'italic' : 'normal';
+      const colorAttr = marks.find((m) => m.type === 'textStyle')?.attrs?.color;
+      const linkHref = marks.find((m) => m.type === 'link')?.attrs?.href;
+      const effectiveRgb: [number, number, number] =
+        typeof colorAttr === 'string' ? parseHexRgb(colorAttr) : linkHref ? [110, 86, 207] : [17, 22, 37];
+      drawSegment(child.text, effectiveRgb, styleStr, typeof linkHref === 'string' ? linkHref : undefined);
+    }
+
+    pdf.setTextColor(17, 22, 37);
+    pdf.setFont('helvetica', 'normal');
+    y += lineHeightMm + 3;
+  };
+
   for (const n of doc.content || []) {
     if (n.type === 'pageBreak') {
       pdf.addPage();
@@ -973,10 +1099,21 @@ export async function exportToPdfBlob(
     if (n.type === 'image' && typeof n.attrs?.src === 'string') {
       const img = await resolveImageBytes(n.attrs.src);
       if (img) {
-        ensureSpace(55);
+        const rawW = typeof n.attrs?.width === 'string' ? n.attrs.width : '380px';
+        const pxW = rawW.endsWith('%')
+          ? ((parseInt(rawW, 10) || 100) / 100) * (maxW * (96 / 25.4))
+          : Math.max(48, Math.min(680, parseInt(rawW, 10) || 380));
+        const rawH = typeof n.attrs?.height === 'string' ? parseInt(n.attrs.height, 10) : 0;
+        const pxH = rawH > 0 ? Math.max(36, Math.min(900, rawH)) : Math.round(pxW * 0.62);
+        const drawW = Math.min(maxW, Math.max(12, (pxW * 25.4) / 96));
+        const drawH = Math.min(pageHeight - pageSettings.margins.top - pageSettings.margins.bottom - 10, Math.max(10, (pxH * 25.4) / 96));
+        ensureSpace(drawH + 6);
         const imgFmt = img.ext === 'jpg' ? 'JPEG' : 'PNG';
-        pdf.addImage(img.bytes, imgFmt, pageSettings.margins.left, y, Math.min(100, maxW), 50);
-        y += 56;
+        pdf.addImage(img.bytes, imgFmt, pageSettings.margins.left, y, drawW, drawH);
+        if (typeof n.attrs?.href === 'string' && n.attrs.href) {
+          pdf.link(pageSettings.margins.left, y, drawW, drawH, { url: n.attrs.href });
+        }
+        y += drawH + 6;
       }
       continue;
     }
@@ -984,21 +1121,21 @@ export async function exportToPdfBlob(
     if (n.type === 'heading') {
       const lvl = Number(n.attrs?.level || 1);
       const fontSize = lvl === 1 ? 18 : lvl === 2 ? 14 : 12;
-      pdf.setFont('helvetica', 'bold');
-      pdf.setFontSize(fontSize);
-      const lines = pdf.splitTextToSize(collectTextFromNode(n), maxW) as string[];
-      ensureSpace(lines.length * (fontSize * 0.45) + 4);
-      pdf.text(lines, pageSettings.margins.left, y);
-      y += lines.length * (fontSize * 0.45) + 4;
+      renderPdfInlineParagraph(n.content, pageSettings.margins.left, maxW, fontSize, fontSize * 0.45, 'bold');
     } else if (n.type === 'bulletList' || n.type === 'orderedList') {
       pdf.setFont('helvetica', 'normal');
       pdf.setFontSize(11);
       (n.content || []).forEach((li, idx) => {
         const prefix = n.type === 'bulletList' ? '• ' : `${idx + 1}. `;
-        const lines = pdf.splitTextToSize(prefix + collectTextFromNode(li), maxW) as string[];
-        ensureSpace(lines.length * 5 + 2);
-        pdf.text(lines, pageSettings.margins.left + 3, y);
-        y += lines.length * 5 + 2;
+        const para = li.content?.[0];
+        if (para?.content && para.content.length > 0) {
+          renderPdfInlineParagraph([{ type: 'text', text: prefix }, ...para.content], pageSettings.margins.left + 3, maxW - 3, 11, 5, 'normal');
+        } else {
+          const lines = pdf.splitTextToSize(prefix + collectTextFromNode(li), maxW) as string[];
+          ensureSpace(lines.length * 5 + 2);
+          pdf.text(lines, pageSettings.margins.left + 3, y);
+          y += lines.length * 5 + 2;
+        }
       });
       y += 2;
     } else if (n.type === 'table') {
@@ -1018,16 +1155,27 @@ export async function exportToPdfBlob(
         y += 4;
         continue;
       }
-      pdf.setFont('helvetica', n.type === 'blockquote' ? 'italic' : 'normal');
-      pdf.setFontSize(11);
-      const lines = pdf.splitTextToSize(text, maxW) as string[];
-      ensureSpace(lines.length * 5 + 3);
-      pdf.text(lines, pageSettings.margins.left, y);
-      y += lines.length * 5 + 3;
+      if (n.content && n.content.length > 0) {
+        renderPdfInlineParagraph(
+          n.content,
+          pageSettings.margins.left,
+          maxW,
+          11,
+          5,
+          n.type === 'blockquote' ? 'italic' : 'normal'
+        );
+      } else {
+        pdf.setFont('helvetica', n.type === 'blockquote' ? 'italic' : 'normal');
+        pdf.setFontSize(11);
+        const lines = pdf.splitTextToSize(text, maxW) as string[];
+        ensureSpace(lines.length * 5 + 3);
+        pdf.text(lines, pageSettings.margins.left, y);
+        y += lines.length * 5 + 3;
+      }
     }
   }
 
-  // Stamp Headers & Footers on every PDF page
+  // Stamp Headers & Footers on every PDF page with alignment & page numbers
   const totalPages = pdf.getNumberOfPages();
   for (let p = 1; p <= totalPages; p++) {
     pdf.setPage(p);
@@ -1041,17 +1189,36 @@ export async function exportToPdfBlob(
         page: p,
         pages: totalPages
       });
-      pdf.text(hTxt, pageSettings.margins.left, Math.max(8, pageSettings.margins.top - 6));
+      const hY = Math.max(8, pageSettings.margins.top - 6);
+      const hX =
+        pageSettings.headerAlign === 'center'
+          ? pageWidth / 2
+          : pageSettings.headerAlign === 'right'
+          ? pageWidth - pageSettings.margins.right
+          : pageSettings.margins.left;
+      pdf.text(hTxt, hX, hY, { align: pageSettings.headerAlign });
     }
-    if (pageSettings.footerEnabled) {
-      const fTxt = formatHeaderFooterText(pageSettings.footerText, {
-        title,
-        author: pageSettings.author,
-        page: p,
-        pages: totalPages
-      });
-      const suffix = pageSettings.showPageNumbers ? `   Page ${p} of ${totalPages}` : '';
-      pdf.text(fTxt + suffix, pageSettings.margins.left, pageHeight - Math.max(8, pageSettings.margins.bottom - 6));
+    if (pageSettings.footerEnabled || pageSettings.showPageNumbers) {
+      const fTxt = pageSettings.footerEnabled
+        ? formatHeaderFooterText(pageSettings.footerText, {
+            title,
+            author: pageSettings.author,
+            page: p,
+            pages: totalPages
+          })
+        : '';
+      const fY = pageHeight - Math.max(8, pageSettings.margins.bottom - 6);
+      const pageLabel = pageSettings.showPageNumbers ? `Page ${p} of ${totalPages}` : '';
+      if (pageSettings.footerAlign === 'right') {
+        const combined = pageLabel ? (fTxt ? `${fTxt}   ${pageLabel}` : pageLabel) : fTxt;
+        if (combined) pdf.text(combined, pageWidth - pageSettings.margins.right, fY, { align: 'right' });
+      } else if (pageSettings.footerAlign === 'center') {
+        if (fTxt) pdf.text(fTxt, pageWidth / 2, fY, { align: 'center' });
+        if (pageLabel) pdf.text(pageLabel, pageWidth - pageSettings.margins.right, fY, { align: 'right' });
+      } else {
+        if (fTxt) pdf.text(fTxt, pageSettings.margins.left, fY, { align: 'left' });
+        if (pageLabel) pdf.text(pageLabel, pageWidth - pageSettings.margins.right, fY, { align: 'right' });
+      }
     }
     pdf.setTextColor(17, 22, 37);
   }

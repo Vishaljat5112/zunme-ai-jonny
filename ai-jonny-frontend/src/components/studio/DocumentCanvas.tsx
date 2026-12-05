@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useEditor, EditorContent } from '@tiptap/react';
+import { TextSelection, NodeSelection } from '@tiptap/pm/state';
 import StarterKit from '@tiptap/starter-kit';
 import UnderlineExtension from '@tiptap/extension-underline';
 import HighlightExtension from '@tiptap/extension-highlight';
@@ -10,7 +11,6 @@ import FontFamily from '@tiptap/extension-font-family';
 import TextAlign from '@tiptap/extension-text-align';
 import Subscript from '@tiptap/extension-subscript';
 import Superscript from '@tiptap/extension-superscript';
-import { Table, TableRow, TableCell, TableHeader } from '@tiptap/extension-table';
 import Link from '@tiptap/extension-link';
 import {
   Heading1,
@@ -67,6 +67,7 @@ import {
   AlertTriangle,
   RefreshCw,
   Pencil,
+  Move,
   Upload
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
@@ -83,7 +84,24 @@ import {
   TiptapNode
 } from './documentConverter';
 import { WordProcessorAiPanel } from './WordProcessorAiPanel';
-import { FontSize, ParagraphLayout, CustomImage, PageBreak } from './tiptapExtensions';
+import {
+  FontSize,
+  ParagraphLayout,
+  CustomImage,
+  PageBreak,
+  CustomTable,
+  CustomTableRow,
+  CustomTableCell,
+  CustomTableHeader
+} from './tiptapExtensions';
+import {
+  PaginationExtension,
+  PaginationRuntimeConfig,
+  PaginationBreak,
+  measurePagination,
+  HEADER_BOX_PX,
+  FOOTER_BOX_PX
+} from './PaginationExtension';
 import {
   PageSettings,
   PageSizeKey,
@@ -155,6 +173,7 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({ initialDocumentI
   const navigate = useNavigate();
 
   const [activeTab, setActiveTab] = useState<RibbonTab>('Home');
+  const [, setSelectionTick] = useState(0);
   const [contentHtml, setContentHtml] = useState<string>(INITIAL_DOC_CONTENT);
   const [contentText, setContentText] = useState<string>('');
   const [documentTitle, setDocumentTitle] = useState('Autonomous AI Execution Guidebook');
@@ -184,24 +203,58 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({ initialDocumentI
 
   // Concurrency & Sequence Guards
   const isHydratingRef = useRef(false);
+  const skipNextAutoLoadRef = useRef(false);
+  const showToastRef = useRef(showToast);
+  showToastRef.current = showToast;
   const isSavingRef = useRef(false);
   const pendingSaveRef = useRef(false);
   const saveSeqRef = useRef(0);
   const latestAppliedSeqRef = useRef(0);
   const tabIdRef = useRef(`tab_${Math.random().toString(36).slice(2, 10)}`);
-  const attBlobCacheRef = useRef<Map<string, string>>(new Map());
   const activeDocIdRef = useRef<string | null>(activeDocId);
   activeDocIdRef.current = activeDocId;
+  const latestUpdatedAtRef = useRef<string | undefined>(docTimestamps.updatedAt);
+
+  const applyDocTimestamps = useCallback((next: { createdAt?: string; updatedAt?: string }) => {
+    latestUpdatedAtRef.current = next.updatedAt ?? next.createdAt;
+    setDocTimestamps(next);
+  }, []);
 
   // Page Setup & View State (serializable for persistence)
   const [pageSettings, setPageSettings] = useState<PageSettings>(() =>
     createDefaultPageSettings(user?.fullName || 'Zunme Author')
   );
+  const paginationConfigRef = useRef<PaginationRuntimeConfig>({
+    enabled: true,
+    pageHeightPx: 1123,
+    marginTopPx: 96,
+    marginBottomPx: 96,
+    marginLeftPx: 96,
+    marginRightPx: 96,
+    headerEnabled: true,
+    footerEnabled: true,
+    headerText: '',
+    footerText: '',
+    docTitle: '',
+    docAuthor: '',
+    headerAlign: 'right',
+    footerAlign: 'left',
+    showPageNumbers: true
+  });
   const [isFullScreen, setIsFullScreen] = useState(false);
   const [aiPanelOpen, setAiPanelOpen] = useState(false);
   const [showPrintPreview, setShowPrintPreview] = useState(false);
   const [explicitBreaks, setExplicitBreaks] = useState(0);
   const [contentHeightPx, setContentHeightPx] = useState(600);
+  const [paginatedInfo, setPaginatedInfo] = useState<{
+    totalPages: number;
+    lastPageFillerPx: number;
+    breaks: PaginationBreak[];
+  }>({
+    totalPages: 1,
+    lastPageFillerPx: 0,
+    breaks: []
+  });
   const [isUploadingImage, setIsUploadingImage] = useState(false);
   const viewportRef = useRef<HTMLDivElement>(null);
   const sheetRef = useRef<HTMLDivElement>(null);
@@ -209,23 +262,43 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({ initialDocumentI
   // Colors
   const [textColor, setTextColor] = useState('#111625');
   const [highlightColor, setHighlightColor] = useState('#FEF08A');
+  const savedColorSelRef = useRef<{ from: number; to: number } | null>(null);
 
   // Insert Popovers / Inline Controls
   const [tableRows, setTableRows] = useState(3);
   const [tableCols, setTableCols] = useState(3);
   const [showTableConfig, setShowTableConfig] = useState(false);
+  const [showTableProps, setShowTableProps] = useState(false);
+  const [tableColWidthInput, setTableColWidthInput] = useState(140);
+  const [tableRowHeightInput, setTableRowHeightInput] = useState(40);
+  const [cellBgColor, setCellBgColor] = useState('#EEF2FF');
+  const [hoveredTableInfo, setHoveredTableInfo] = useState<{ pos: number; top: number; left: number } | null>(null);
+  const [hoveredLinkInfo, setHoveredLinkInfo] = useState<{ href: string; kind: 'text' | 'image'; top: number; left: number } | null>(null);
+  const linkHideTimerRef = useRef<number | null>(null);
+  const [tableDropLineTop, setTableDropLineTop] = useState<number | null>(null);
   const [showSpecialChars, setShowSpecialChars] = useState(false);
   const [linkUrlInput, setLinkUrlInput] = useState('');
+  const [linkTextInput, setLinkTextInput] = useState('');
+  const [linkErrorText, setLinkErrorText] = useState<string | null>(null);
   const [showLinkInput, setShowLinkInput] = useState(false);
+  const [showLinkDialog, setShowLinkDialog] = useState(false);
+  const savedLinkTargetRef = useRef<
+    | { kind: 'image'; href: string | null }
+    | { kind: 'text'; from: number; to: number; text: string; href: string | null }
+    | null
+  >(null);
+  const [imgWidthInput, setImgWidthInput] = useState('320');
+  const [imgHeightInput, setImgHeightInput] = useState('');
   const [imageUrlInput, setImageUrlInput] = useState('');
   const [showImageInput, setShowImageInput] = useState(false);
   const imageFileRef = useRef<HTMLInputElement>(null);
+  const replaceImageFileRef = useRef<HTMLInputElement>(null);
 
   // Find & Replace
   const [findQuery, setFindQuery] = useState('');
   const [replaceQuery, setReplaceQuery] = useState('');
   const [matchCase, setMatchCase] = useState(false);
-  const [lastFindIndex, setLastFindIndex] = useState(0);
+  const [lastFindIndex, setLastFindIndex] = useState(-1);
 
   const recoveryKey = useMemo(
     () => `wp_recovery_${user?.id || 'anon'}_${activeDocId || 'new'}`,
@@ -235,7 +308,9 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({ initialDocumentI
   const editor = useEditor({
     extensions: [
       StarterKit.configure({
-        heading: { levels: [1, 2, 3] }
+        heading: { levels: [1, 2, 3] },
+        link: false,
+        underline: false
       }),
       UnderlineExtension,
       HighlightExtension.configure({ multicolor: true }),
@@ -247,16 +322,27 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({ initialDocumentI
       TextAlign.configure({ types: ['heading', 'paragraph'] }),
       Subscript,
       Superscript,
-      Table.configure({ resizable: true }),
-      TableRow,
-      TableHeader,
-      TableCell,
+      CustomTable.configure({
+        resizable: true,
+        allowTableNodeSelection: true,
+        handleWidth: 6,
+        cellMinWidth: 40,
+        lastColumnResizable: true
+      }),
+      CustomTableRow,
+      CustomTableHeader,
+      CustomTableCell,
       CustomImage.configure({ inline: false, allowBase64: true }),
       Link.configure({
         openOnClick: false,
+        autolink: true,
+        protocols: ['http', 'https', 'mailto', 'tel'],
         HTMLAttributes: { rel: 'noopener noreferrer', target: '_blank' }
       }),
-      PageBreak
+      PageBreak,
+      PaginationExtension.configure({
+        getConfig: () => paginationConfigRef.current
+      })
     ],
     content: INITIAL_DOC_CONTENT,
     editorProps: {
@@ -265,11 +351,31 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({ initialDocumentI
         role: 'textbox',
         'aria-multiline': 'true',
         'aria-label': 'Document Content Canvas'
+      },
+      handleClick: (_view, _pos, event) => {
+        const target = event.target as HTMLElement | null;
+        const anchor = target?.closest('a[href]') as HTMLAnchorElement | null;
+        if (anchor) {
+          event.preventDefault();
+          const href = (anchor.getAttribute('href') || '').trim();
+          if (event.ctrlKey || event.metaKey) {
+            if (/^(https?:|mailto:|tel:)/i.test(href)) {
+              window.open(href, '_blank', 'noopener,noreferrer');
+            }
+            return true;
+          }
+          // Return false on normal click so ProseMirror places caret inside the link for editing
+          return false;
+        }
+        return false;
       }
     },
     onCreate: ({ editor: ed }) => {
       setContentHtml(ed.getHTML());
       setContentText(ed.getText());
+    },
+    onSelectionUpdate: () => {
+      setSelectionTick((t) => (t + 1) % 100000);
     },
     onUpdate: ({ editor: ed }) => {
       setContentHtml(ed.getHTML());
@@ -322,10 +428,17 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({ initialDocumentI
         }
         setActiveDocId(item.id);
         setDocumentTitle(item.title || parsed?.title || 'Untitled Document');
-        setDocTimestamps({ createdAt: item.createdAt, updatedAt: item.updatedAt || item.createdAt });
-        if (parsed?.pageSettings) {
-          setPageSettings({ ...createDefaultPageSettings(user?.fullName || 'Zunme Author'), ...parsed.pageSettings });
-        }
+        applyDocTimestamps({ createdAt: item.createdAt, updatedAt: item.updatedAt || item.createdAt });
+        const defaultSettings = createDefaultPageSettings(user?.fullName || 'Zunme Author');
+        setPageSettings(
+          parsed?.pageSettings
+            ? {
+                ...defaultSettings,
+                ...parsed.pageSettings,
+                margins: { ...defaultSettings.margins, ...(parsed.pageSettings.margins || {}) }
+              }
+            : defaultSettings
+        );
         if (parsed?.tiptapDoc && parsed.tiptapDoc.type === 'doc') {
           editor.commands.setContent(parsed.tiptapDoc);
         } else {
@@ -338,9 +451,12 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({ initialDocumentI
           if (node.type.name === 'pageBreak') breaks++;
         });
         setExplicitBreaks(breaks);
+        saveSeqRef.current = 0;
+        latestAppliedSeqRef.current = 0;
         setSaveStatus('saved');
         setSaveErrorText(null);
         setConflictBanner(null);
+        setImportWarnings([]);
         if (user?.id) {
           localStorage.setItem(`wp_last_doc_id_${user.id}`, item.id);
         }
@@ -353,6 +469,9 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({ initialDocumentI
     [editor, user?.fullName, user?.id]
   );
 
+  const applyLoadedItemRef = useRef(applyLoadedItem);
+  applyLoadedItemRef.current = applyLoadedItem;
+
   // Load document by route param or restore latest saved document on mount
   useEffect(() => {
     if (!editor || !user?.id) return;
@@ -360,12 +479,18 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({ initialDocumentI
 
     const initLoad = async () => {
       if (initialDocumentId) {
+        skipNextAutoLoadRef.current = false;
         const item = await storageService.getWordDocument(initialDocumentId);
         if (!cancelled && item) {
-          applyLoadedItem(item);
+          applyLoadedItemRef.current(item);
         } else if (!cancelled) {
-          showToast('Document not found or unauthorized.', 'error');
+          showToastRef.current('Document not found or unauthorized.', 'error');
         }
+        return;
+      }
+
+      if (skipNextAutoLoadRef.current) {
+        skipNextAutoLoadRef.current = false;
         return;
       }
 
@@ -373,14 +498,14 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({ initialDocumentI
       if (lastId) {
         const lastItem = await storageService.getWordDocument(lastId);
         if (!cancelled && lastItem) {
-          applyLoadedItem(lastItem);
+          applyLoadedItemRef.current(lastItem);
           return;
         }
       }
 
       const docs = await storageService.listWordDocuments().catch(() => []);
       if (!cancelled && docs.length > 0) {
-        applyLoadedItem(docs[0]);
+        applyLoadedItemRef.current(docs[0]);
       }
     };
 
@@ -388,7 +513,7 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({ initialDocumentI
     return () => {
       cancelled = true;
     };
-  }, [editor, user?.id, initialDocumentId, applyLoadedItem, showToast]);
+  }, [editor, user?.id, initialDocumentId]);
 
   // Check for local recovery draft if unsaved edits exist from a previous failed session
   useEffect(() => {
@@ -445,53 +570,15 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({ initialDocumentI
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, [saveStatus]);
 
-  // Hydrate authenticated attachment images (/api/attachments/:id/file) via Bearer blob fetch
-  useEffect(() => {
-    const sheet = sheetRef.current;
-    if (!sheet) return;
-    const imgs = Array.from(sheet.querySelectorAll('img'));
-    for (const img of imgs) {
-      const rawSrc = img.getAttribute('data-att-src') || img.getAttribute('src') || '';
-      const match = rawSrc.match(/\/api\/attachments\/([^/]+)\/file/);
-      if (match && match[1]) {
-        const attId = match[1];
-        img.setAttribute('data-att-src', rawSrc);
-        const cached = attBlobCacheRef.current.get(attId);
-        if (cached) {
-          if (img.src !== cached) img.src = cached;
-        } else {
-          storageService
-            .fetchAttachmentBlob(attId)
-            .then((blob) => {
-              const objUrl = URL.createObjectURL(blob);
-              attBlobCacheRef.current.set(attId, objUrl);
-              img.src = objUrl;
-            })
-            .catch(() => {});
-        }
-      }
-    }
-  }, [contentHtml]);
-
-  // Revoke cached object URLs on unmount
-  useEffect(() => {
-    return () => {
-      attBlobCacheRef.current.forEach((url) => URL.revokeObjectURL(url));
-      attBlobCacheRef.current.clear();
-    };
-  }, []);
-
-  // Safe logout / user-switch cleanup (prevents cross-user draft/blob leakage)
+  // Safe logout / user-switch cleanup (prevents cross-user draft leakage)
   const prevUserIdRef = useRef<string | undefined>(user?.id);
   useEffect(() => {
     if (prevUserIdRef.current && prevUserIdRef.current !== user?.id) {
       setActiveDocId(null);
-      setDocTimestamps({});
+      applyDocTimestamps({});
       setRecoveryDraft(null);
       setConflictBanner(null);
       setSaveStatus('saved');
-      attBlobCacheRef.current.forEach((url) => URL.revokeObjectURL(url));
-      attBlobCacheRef.current.clear();
     }
     prevUserIdRef.current = user?.id;
   }, [user?.id]);
@@ -527,7 +614,7 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({ initialDocumentI
           });
           savedId = created.id;
           setActiveDocId(savedId);
-          setDocTimestamps({ createdAt: created.createdAt, updatedAt: created.updatedAt || created.createdAt });
+          applyDocTimestamps({ createdAt: created.createdAt, updatedAt: created.updatedAt || created.createdAt });
           localStorage.setItem(`wp_last_doc_id_${user.id}`, savedId);
           navigate(`/user/office/word-processor/${savedId}`, { replace: true });
         } else {
@@ -539,10 +626,12 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({ initialDocumentI
             charCount: stats.chars,
             pageSize: pageSettings.pageSize,
             orientation: pageSettings.orientation,
-            expectedUpdatedAt: docTimestamps.updatedAt,
+            expectedUpdatedAt: latestUpdatedAtRef.current,
             forceOverwrite: opts?.forceOverwrite
           });
-          setDocTimestamps((prev) => ({ ...prev, updatedAt: updRes.updatedAt || new Date().toISOString() }));
+          const nextUpdatedAt = updRes.updatedAt || new Date().toISOString();
+          latestUpdatedAtRef.current = nextUpdatedAt;
+          setDocTimestamps((prev) => ({ ...prev, updatedAt: nextUpdatedAt }));
         }
 
         if (targetSeq >= latestAppliedSeqRef.current) {
@@ -604,7 +693,8 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({ initialDocumentI
       navigate,
       recoveryKey,
       refreshLibrary,
-      showToast
+      showToast,
+      applyDocTimestamps
     ]
   );
 
@@ -655,16 +745,24 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({ initialDocumentI
     isHydratingRef.current = true;
     setActiveDocId(null);
     setDocumentTitle('Untitled Document');
-    setDocTimestamps({});
+    applyDocTimestamps({});
     setPageSettings(createDefaultPageSettings(user?.fullName || 'Zunme Author'));
     editor.commands.setContent('<p></p>');
     setContentHtml(editor.getHTML());
     setContentText(editor.getText());
     setExplicitBreaks(0);
+    saveSeqRef.current = 0;
+    latestAppliedSeqRef.current = 0;
     setSaveStatus('saved');
+    setSaveErrorText(null);
     setConflictBanner(null);
+    setImportWarnings([]);
+    setRecoveryDraft(null);
     if (user?.id) localStorage.removeItem(`wp_last_doc_id_${user.id}`);
-    navigate('/user/office/word-processor', { replace: true });
+    if (initialDocumentId) {
+      skipNextAutoLoadRef.current = true;
+      navigate('/user/office/word-processor', { replace: true });
+    }
     setTimeout(() => {
       isHydratingRef.current = false;
     }, 50);
@@ -705,7 +803,10 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({ initialDocumentI
       setConfirmDeleteDoc(null);
       if (delId === activeDocId) {
         setActiveDocId(null);
-        navigate('/user/office/word-processor', { replace: true });
+        if (initialDocumentId) {
+          skipNextAutoLoadRef.current = true;
+          navigate('/user/office/word-processor', { replace: true });
+        }
       }
       await loadMyDocuments();
       await refreshLibrary();
@@ -731,7 +832,8 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({ initialDocumentI
       const res = await importDocumentFile(file);
       isHydratingRef.current = true;
       setActiveDocId(null);
-      setDocTimestamps({});
+      applyDocTimestamps({});
+      setPageSettings(createDefaultPageSettings(user?.fullName || 'Zunme Author'));
       setDocumentTitle(res.title);
       editor.commands.setContent(res.html);
       setContentHtml(editor.getHTML());
@@ -741,10 +843,14 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({ initialDocumentI
         if (node.type.name === 'pageBreak') breaks++;
       });
       setExplicitBreaks(breaks);
+      setSaveErrorText(null);
       setConflictBanner(null);
       setImportWarnings(res.warnings);
       if (user?.id) localStorage.removeItem(`wp_last_doc_id_${user.id}`);
-      navigate('/user/office/word-processor', { replace: true });
+      if (initialDocumentId) {
+        skipNextAutoLoadRef.current = true;
+        navigate('/user/office/word-processor', { replace: true });
+      }
       setTimeout(() => {
         isHydratingRef.current = false;
         saveSeqRef.current += 1;
@@ -816,10 +922,13 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({ initialDocumentI
   );
 
   const estimatedPageCount = useMemo(() => {
+    if (pageSettings.viewMode === 'print-layout') {
+      return Math.max(1, paginatedInfo.totalPages);
+    }
     const byBreaks = explicitBreaks + 1;
     const byHeight = Math.max(1, Math.ceil(contentHeightPx / Math.max(300, pageDims.heightPx)));
     return Math.max(byBreaks, byHeight);
-  }, [explicitBreaks, contentHeightPx, pageDims.heightPx]);
+  }, [pageSettings.viewMode, paginatedInfo.totalPages, explicitBreaks, contentHeightPx, pageDims.heightPx]);
 
   const updatePageSettings = (patch: Partial<PageSettings>) => {
     setPageSettings((prev) => ({ ...prev, ...patch }));
@@ -974,39 +1083,462 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({ initialDocumentI
     }
   };
 
-  // Hyperlink Helpers
-  const handleApplyLink = () => {
+  const handleReplaceImageFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !editor) return;
+    setIsUploadingImage(true);
+    try {
+      const uploaded = await storageService.uploadWordImage(file);
+      editor.chain().focus().updateImageLayout({ src: uploaded.url }).run();
+      showToast('Image replaced cleanly.', 'success');
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Image replacement failed.', 'error');
+    } finally {
+      setIsUploadingImage(false);
+    }
+  };
+
+  // Table Movement (Move Table Up / Down via ProseMirror transaction)
+  const handleMoveTable = (direction: 'up' | 'down') => {
     if (!editor) return;
-    const url = linkUrlInput.trim();
-    if (!url) {
-      editor.chain().focus().extendMarkRange('link').unsetLink().run();
+    const { state } = editor;
+    const { $from } = state.selection;
+    let tableDepth = -1;
+    for (let d = $from.depth; d > 0; d--) {
+      if ($from.node(d).type.name === 'table') {
+        tableDepth = d;
+        break;
+      }
+    }
+    const selTablePos =
+      tableDepth >= 1
+        ? $from.before(tableDepth)
+        : state.selection instanceof NodeSelection && state.selection.node.type.name === 'table'
+        ? state.selection.from
+        : null;
+    if (selTablePos === null) return;
+
+    const resolved = state.doc.resolve(selTablePos);
+    const parent = resolved.parent;
+    const index = resolved.index(resolved.depth);
+    const tableNode = state.doc.nodeAt(selTablePos);
+    if (!tableNode) return;
+
+    if (direction === 'up' && index > 0) {
+      const prevPos = resolved.posAtIndex(index - 1, resolved.depth);
+      const tr = state.tr;
+      tr.delete(selTablePos, selTablePos + tableNode.nodeSize);
+      tr.insert(prevPos, tableNode);
+      const targetPos = Math.min(prevPos + 2, tr.doc.content.size);
+      tr.setSelection(TextSelection.near(tr.doc.resolve(targetPos)));
+      editor.view.dispatch(tr);
+      return;
+    }
+
+    if (direction === 'down' && index < parent.childCount - 1) {
+      const nextNode = parent.child(index + 1);
+      const nextStart = selTablePos + tableNode.nodeSize;
+      const tr = state.tr;
+      tr.delete(nextStart, nextStart + nextNode.nodeSize);
+      tr.insert(selTablePos, nextNode);
+      const newTablePos = selTablePos + nextNode.nodeSize;
+      const targetPos = Math.min(newTablePos + 2, tr.doc.content.size);
+      tr.setSelection(TextSelection.near(tr.doc.resolve(targetPos)));
+      editor.view.dispatch(tr);
+    }
+  };
+
+  // Draggable top-left table move handle & row-border height resize
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) return;
+    const dom = editor.view.dom;
+
+    const onMouseDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      // Prevent text selection when dragging column resize handle
+      if (dom.classList.contains('resize-cursor')) {
+        document.body.classList.add('wp-resizing-table');
+        const up = () => {
+          document.body.classList.remove('wp-resizing-table');
+          window.removeEventListener('mouseup', up);
+        };
+        window.addEventListener('mouseup', up);
+        return;
+      }
+
+      // Row-border vertical resize
+      const trEl = target.closest('tr');
+      if (trEl && dom.contains(trEl)) {
+        const rect = trEl.getBoundingClientRect();
+        if (Math.abs(e.clientY - rect.bottom) <= 4) {
+          e.preventDefault();
+          const startY = e.clientY;
+          const startH = trEl.offsetHeight;
+          const pos = editor.view.posAtDOM(trEl, 0);
+          document.body.classList.add('wp-resizing-table');
+
+          const onMove = (ev: MouseEvent) => {
+            const nextH = Math.max(24, Math.round(startH + (ev.clientY - startY)));
+            trEl.style.height = `${nextH}px`;
+          };
+          const onUp = (ev: MouseEvent) => {
+            window.removeEventListener('mousemove', onMove);
+            window.removeEventListener('mouseup', onUp);
+            document.body.classList.remove('wp-resizing-table');
+            const finalH = Math.max(24, Math.round(startH + (ev.clientY - startY)));
+            try {
+              const $p = editor.state.doc.resolve(pos);
+              for (let d = $p.depth; d > 0; d--) {
+                const n = $p.node(d);
+                if (n.type.name === 'tableRow') {
+                  const tx = editor.state.tr.setNodeMarkup($p.before(d), undefined, {
+                    ...n.attrs,
+                    rowHeight: `${finalH}px`
+                  });
+                  editor.view.dispatch(tx);
+                  break;
+                }
+              }
+            } catch {
+              // ignore if row moved
+            }
+          };
+          window.addEventListener('mousemove', onMove);
+          window.addEventListener('mouseup', onUp);
+        }
+      }
+    };
+
+    dom.addEventListener('mousedown', onMouseDown);
+    return () => {
+      dom.removeEventListener('mousedown', onMouseDown);
+      document.body.classList.remove('wp-resizing-table');
+    };
+  }, [editor]);
+
+  const scheduleHideLinkTooltip = useCallback(() => {
+    if (linkHideTimerRef.current) window.clearTimeout(linkHideTimerRef.current);
+    linkHideTimerRef.current = window.setTimeout(() => {
+      setHoveredLinkInfo(null);
+    }, 220);
+  }, []);
+
+  const openSafeExternalUrl = useCallback(
+    (rawHref: string | null | undefined) => {
+      const trimmed = (rawHref || '').trim();
+      if (!trimmed || !/^(https?:|mailto:|tel:)/i.test(trimmed)) {
+        showToast('Blocked unsafe or unsupported URL protocol.', 'error');
+        return;
+      }
+      window.open(trimmed, '_blank', 'noopener,noreferrer');
+    },
+    [showToast]
+  );
+
+  const handleSheetMouseMove = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      if (!editor || !sheetRef.current) return;
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+
+      // Track hovered text link or linked image for floating Open Link tooltip
+      if (!target.closest('.wp-link-tooltip')) {
+        const anchorEl = target.closest('.canvas-editor-area a[href]') as HTMLElement | null;
+        const linkedImgEl = target.closest('.wp-image-frame img[data-href]') as HTMLElement | null;
+        const linkTargetEl = anchorEl || linkedImgEl;
+        if (linkTargetEl) {
+          const href = (linkTargetEl.getAttribute('href') || linkTargetEl.getAttribute('data-href') || '').trim();
+          if (href) {
+            if (linkHideTimerRef.current) {
+              window.clearTimeout(linkHideTimerRef.current);
+              linkHideTimerRef.current = null;
+            }
+            const sheetRect = sheetRef.current.getBoundingClientRect();
+            const r = linkTargetEl.getBoundingClientRect();
+            const s = Math.max(0.25, pageSettings.zoom / 100);
+            setHoveredLinkInfo({
+              href,
+              kind: linkedImgEl ? 'image' : 'text',
+              top: (r.bottom - sheetRect.top) / s + 6,
+              left: Math.max(8, (r.left - sheetRect.left) / s)
+            });
+          }
+        } else if (hoveredLinkInfo) {
+          scheduleHideLinkTooltip();
+        }
+      }
+
+      if (target.closest('.wp-table-move-handle')) return;
+      const tableEl = target.closest('.canvas-editor-area table') as HTMLElement | null;
+      if (!tableEl) {
+        setHoveredTableInfo(null);
+        return;
+      }
+      try {
+        const sheetRect = sheetRef.current.getBoundingClientRect();
+        const tblRect = tableEl.getBoundingClientRect();
+        const s = Math.max(0.25, pageSettings.zoom / 100);
+        const rawPos = editor.view.posAtDOM(tableEl, 0);
+        const $p = editor.state.doc.resolve(rawPos);
+        let tblPos = -1;
+        for (let d = $p.depth; d > 0; d--) {
+          if ($p.node(d).type.name === 'table') {
+            tblPos = $p.before(d);
+            break;
+          }
+        }
+        if (tblPos >= 0) {
+          setHoveredTableInfo({
+            pos: tblPos,
+            top: (tblRect.top - sheetRect.top) / s,
+            left: (tblRect.left - sheetRect.left) / s
+          });
+        }
+      } catch {
+        setHoveredTableInfo(null);
+      }
+    },
+    [editor, pageSettings.zoom, hoveredLinkInfo, scheduleHideLinkTooltip]
+  );
+
+  const handleTableMoveHandleMouseDown = (e: React.MouseEvent<HTMLButtonElement>) => {
+    if (!editor || !hoveredTableInfo || !sheetRef.current) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const tablePos = hoveredTableInfo.pos;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let moved = false;
+    let targetDropPos: number | null = null;
+    document.body.classList.add('wp-resizing-table');
+
+    const onMove = (ev: MouseEvent) => {
+      if (Math.hypot(ev.clientX - startX, ev.clientY - startY) > 5) moved = true;
+      if (!moved || !sheetRef.current) return;
+      const coords = editor.view.posAtCoords({ left: ev.clientX, top: ev.clientY });
+      if (!coords) return;
+      const $pos = editor.state.doc.resolve(coords.pos);
+      if ($pos.depth >= 1) {
+        const blockStart = $pos.before(1);
+        const blockEnd = $pos.after(1);
+        const domNode = editor.view.nodeDOM(blockStart);
+        if (domNode instanceof HTMLElement) {
+          const r = domNode.getBoundingClientRect();
+          const sheetRect = sheetRef.current.getBoundingClientRect();
+          const s = Math.max(0.25, pageSettings.zoom / 100);
+          const placeBefore = ev.clientY < r.top + r.height / 2;
+          targetDropPos = placeBefore ? blockStart : blockEnd;
+          setTableDropLineTop(((placeBefore ? r.top : r.bottom) - sheetRect.top) / s);
+        }
+      }
+    };
+
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      document.body.classList.remove('wp-resizing-table');
+      setTableDropLineTop(null);
+
+      if (!moved) {
+        const tr = editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, tablePos));
+        editor.view.dispatch(tr);
+        editor.view.focus();
+        return;
+      }
+
+      if (targetDropPos !== null && targetDropPos !== tablePos) {
+        const tableNode = editor.state.doc.nodeAt(tablePos);
+        if (tableNode && targetDropPos !== tablePos + tableNode.nodeSize) {
+          const tr = editor.state.tr;
+          const mappedInsertPos = targetDropPos > tablePos ? targetDropPos - tableNode.nodeSize : targetDropPos;
+          tr.delete(tablePos, tablePos + tableNode.nodeSize);
+          tr.insert(Math.max(0, Math.min(mappedInsertPos, tr.doc.content.size)), tableNode);
+          const finalPos = Math.min(mappedInsertPos + 2, tr.doc.content.size);
+          tr.setSelection(TextSelection.near(tr.doc.resolve(finalPos)));
+          editor.view.dispatch(tr);
+        }
+      }
+    };
+
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  // Hyperlink Validation & Helpers
+  const validateAndNormalizeHref = (rawUrl: string): { ok: true; href: string | null } | { ok: false; error: string } => {
+    const trimmed = rawUrl.trim();
+    if (!trimmed) return { ok: true, href: null };
+    if (/^(javascript|vbscript|data|file):/i.test(trimmed)) {
+      return { ok: false, error: 'Unsafe URL protocol rejected (javascript:, data:, vbscript:, file: are blocked).' };
+    }
+    if (/^mailto:[^\s@]+@[^\s@]+\.[^\s@]+/i.test(trimmed) || /^tel:[+\d().\-\s]{3,}$/i.test(trimmed)) {
+      return { ok: true, href: trimmed };
+    }
+    if (/^(mailto|tel):/i.test(trimmed)) {
+      return { ok: false, error: 'Invalid mailto: or tel: link format.' };
+    }
+    if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed) && !/^https?:/i.test(trimmed)) {
+      return { ok: false, error: 'Unsupported URL scheme. Use https://, http://, mailto:, or tel:.' };
+    }
+    const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    try {
+      const parsed = new URL(candidate);
+      if (!parsed.hostname || !['http:', 'https:'].includes(parsed.protocol)) {
+        return { ok: false, error: 'Enter a valid http:// or https:// URL.' };
+      }
+      return { ok: true, href: parsed.toString() };
+    } catch {
+      return { ok: false, error: 'Invalid URL format.' };
+    }
+  };
+
+  const handleOpenLinkDialog = (forImage = false) => {
+    if (!editor) return;
+    setLinkErrorText(null);
+    if (forImage || editor.isActive('image')) {
+      const imgHref = (editor.getAttributes('image')?.href as string) || '';
+      savedLinkTargetRef.current = { kind: 'image', href: imgHref || null };
+      setLinkUrlInput(imgHref);
+      setLinkTextInput('Selected Image');
+      setShowLinkDialog(true);
       setShowLinkInput(false);
       return;
     }
-    if (/^(javascript|vbscript|data):/i.test(url)) {
-      showToast('Unsafe URL scheme rejected.', 'error');
+
+    if (editor.isActive('link')) {
+      editor.chain().extendMarkRange('link').run();
+    }
+    const { from, to } = editor.state.selection;
+    const selectedText = from < to ? editor.state.doc.textBetween(from, to, ' ') : '';
+    const prevHref = (editor.getAttributes('link')?.href as string) || '';
+    savedLinkTargetRef.current = {
+      kind: 'text',
+      from,
+      to,
+      text: selectedText,
+      href: prevHref || null
+    };
+    setLinkUrlInput(prevHref);
+    setLinkTextInput(selectedText);
+    setShowLinkDialog(true);
+    setShowLinkInput(false);
+  };
+
+  const handleApplyLink = () => {
+    if (!editor) return;
+    const validation = validateAndNormalizeHref(linkUrlInput);
+    if (!validation.ok) {
+      setLinkErrorText(validation.error);
+      showToast(validation.error, 'error');
       return;
     }
-    const normalized = /^https?:\/\//i.test(url) ? url : `https://${url}`;
-    editor.chain().focus().extendMarkRange('link').setLink({ href: normalized }).run();
+
+    const target = savedLinkTargetRef.current;
+    setLinkErrorText(null);
+
+    if (target?.kind === 'image' || editor.isActive('image')) {
+      editor.chain().focus().updateImageLayout({ href: validation.href }).run();
+      setShowLinkDialog(false);
+      setShowLinkInput(false);
+      showToast(validation.href ? 'Image hyperlink updated.' : 'Image hyperlink removed.', 'success');
+      return;
+    }
+
+    if (!validation.href) {
+      if (target && target.kind === 'text') {
+        editor.chain().focus().setTextSelection({ from: target.from, to: target.to }).extendMarkRange('link').unsetLink().run();
+      } else {
+        editor.chain().focus().extendMarkRange('link').unsetLink().run();
+      }
+      setShowLinkDialog(false);
+      setShowLinkInput(false);
+      showToast('Hyperlink removed.', 'info');
+      return;
+    }
+
+    const from = target?.kind === 'text' ? target.from : editor.state.selection.from;
+    const to = target?.kind === 'text' ? target.to : editor.state.selection.to;
+
+    if (from < to) {
+      editor
+        .chain()
+        .focus()
+        .setTextSelection({ from, to })
+        .extendMarkRange('link')
+        .setLink({ href: validation.href })
+        .run();
+    } else {
+      const displayLabel = linkTextInput.trim() || validation.href;
+      editor
+        .chain()
+        .focus()
+        .setTextSelection(from)
+        .insertContent({
+          type: 'text',
+          text: displayLabel,
+          marks: [{ type: 'link', attrs: { href: validation.href } }]
+        })
+        .run();
+    }
     setLinkUrlInput('');
+    setLinkTextInput('');
+    setShowLinkDialog(false);
     setShowLinkInput(false);
     showToast('Hyperlink applied.', 'success');
   };
 
-  // Find & Replace
+  const handleRemoveLink = () => {
+    if (!editor) return;
+    const target = savedLinkTargetRef.current;
+    if (target?.kind === 'image' || editor.isActive('image')) {
+      editor.chain().focus().updateImageLayout({ href: null }).run();
+    } else if (target?.kind === 'text') {
+      editor.chain().focus().setTextSelection({ from: target.from, to: target.to }).extendMarkRange('link').unsetLink().run();
+    } else {
+      editor.chain().focus().extendMarkRange('link').unsetLink().run();
+    }
+    setLinkUrlInput('');
+    setShowLinkDialog(false);
+    setShowLinkInput(false);
+    showToast('Hyperlink removed without deleting content.', 'info');
+  };
+
+  // Find & Replace (cross-mark textblock search + scroll-safe ProseMirror transactions)
   const findMatches = useMemo(() => {
     if (!editor || !findQuery) return [];
     const matches: Array<{ from: number; to: number }> = [];
     const needle = matchCase ? findQuery : findQuery.toLowerCase();
     editor.state.doc.descendants((node, pos) => {
-      if (!node.isText || !node.text) return;
-      const hay = matchCase ? node.text : node.text.toLowerCase();
+      if (!node.isTextblock) return true;
+      let blockText = '';
+      const charToDocPos: number[] = [];
+      node.descendants((child, childRelPos) => {
+        if (child.isText && child.text) {
+          const docStart = pos + 1 + childRelPos;
+          for (let i = 0; i < child.text.length; i++) {
+            charToDocPos.push(docStart + i);
+          }
+          blockText += child.text;
+        } else if (child.type.name === 'hardBreak') {
+          charToDocPos.push(pos + 1 + childRelPos);
+          blockText += '\n';
+        }
+        return true;
+      });
+      if (!blockText) return false;
+      const hay = matchCase ? blockText : blockText.toLowerCase();
       let idx = hay.indexOf(needle);
       while (idx !== -1) {
-        matches.push({ from: pos + idx, to: pos + idx + findQuery.length });
-        idx = hay.indexOf(needle, idx + needle.length);
+        const from = charToDocPos[idx];
+        const to = charToDocPos[idx + needle.length - 1] + 1;
+        if (typeof from === 'number' && typeof to === 'number') {
+          matches.push({ from, to });
+        }
+        idx = hay.indexOf(needle, idx + Math.max(1, needle.length));
       }
+      return false;
     });
     return matches;
   }, [editor, findQuery, matchCase, contentText]);
@@ -1016,10 +1548,11 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({ initialDocumentI
       showToast('No matches found.', 'info');
       return;
     }
-    const idx = lastFindIndex % findMatches.length;
-    const m = findMatches[idx];
-    editor.chain().focus().setTextSelection({ from: m.from, to: m.to }).run();
-    setLastFindIndex((idx + 1) % findMatches.length);
+    const nextIdx = lastFindIndex < 0 ? 0 : (lastFindIndex + 1) % findMatches.length;
+    const m = findMatches[nextIdx];
+    const tr = editor.state.tr.setSelection(TextSelection.create(editor.state.doc, m.from, m.to)).scrollIntoView();
+    editor.view.dispatch(tr);
+    setLastFindIndex(nextIdx);
   };
 
   const handleReplaceCurrent = () => {
@@ -1027,11 +1560,27 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({ initialDocumentI
       showToast('No matches to replace.', 'info');
       return;
     }
+    const prevScrollTop = viewportRef.current?.scrollTop ?? 0;
     const { from, to } = editor.state.selection;
-    const selected = editor.state.doc.textBetween(from, to);
-    const isMatch = matchCase ? selected === findQuery : selected.toLowerCase() === findQuery.toLowerCase();
-    const target = isMatch ? { from, to } : findMatches[0];
-    editor.chain().focus().insertContentAt({ from: target.from, to: target.to }, replaceQuery).run();
+    const selected = from < to ? editor.state.doc.textBetween(from, to) : '';
+    const isSelMatch =
+      from < to && (matchCase ? selected === findQuery : selected.toLowerCase() === findQuery.toLowerCase());
+    const idx = lastFindIndex >= 0 && lastFindIndex < findMatches.length ? lastFindIndex : 0;
+    const target = isSelMatch ? { from, to } : findMatches[idx];
+
+    const tr = editor.state.tr.insertText(replaceQuery, target.from, target.to);
+    const afterPos = Math.min(target.from + replaceQuery.length, tr.doc.content.size);
+    tr.setSelection(TextSelection.create(tr.doc, target.from, afterPos));
+    editor.view.dispatch(tr);
+
+    if (findMatches.length <= 1) {
+      setLastFindIndex(-1);
+    } else {
+      setLastFindIndex(idx % (findMatches.length - 1));
+    }
+    requestAnimationFrame(() => {
+      if (viewportRef.current) viewportRef.current.scrollTop = prevScrollTop;
+    });
     showToast('Replaced occurrence.', 'success');
   };
 
@@ -1040,11 +1589,16 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({ initialDocumentI
       showToast('No matches to replace.', 'info');
       return;
     }
+    const prevScrollTop = viewportRef.current?.scrollTop ?? 0;
     const tr = editor.state.tr;
     for (let i = findMatches.length - 1; i >= 0; i--) {
       tr.insertText(replaceQuery, findMatches[i].from, findMatches[i].to);
     }
     editor.view.dispatch(tr);
+    setLastFindIndex(-1);
+    requestAnimationFrame(() => {
+      if (viewportRef.current) viewportRef.current.scrollTop = prevScrollTop;
+    });
     showToast(`Replaced ${findMatches.length} occurrence(s).`, 'success');
   };
 
@@ -1068,12 +1622,98 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({ initialDocumentI
     page: 1,
     pages: estimatedPageCount
   });
-  const renderedFooterText = formatHeaderFooterText(pageSettings.footerText, {
-    title: documentTitle,
-    author: pageSettings.author,
-    page: 1,
-    pages: estimatedPageCount
-  });
+  const renderedFooterText = pageSettings.footerEnabled
+    ? formatHeaderFooterText(pageSettings.footerText, {
+        title: documentTitle,
+        author: pageSettings.author,
+        page: estimatedPageCount,
+        pages: estimatedPageCount
+      })
+    : '';
+
+  const printPreviewPages = useMemo(() => {
+    if (!showPrintPreview || !editor || editor.isDestroyed) return [];
+    const activeState =
+      pageSettings.viewMode === 'print-layout'
+        ? { breaks: paginatedInfo.breaks, totalPages: paginatedInfo.totalPages }
+        : measurePagination(editor.view, { ...paginationConfigRef.current, enabled: true });
+
+    const breaks = activeState.breaks || [];
+    const total = Math.max(1, activeState.totalPages || breaks.length + 1);
+    const pages: Array<{ pageNum: number; headerText: string; footerText: string; bodyHtml: string }> = [];
+    const doc = editor.state.doc;
+
+    for (let p = 1; p <= total; p++) {
+      const startPos = p === 1 ? 0 : breaks[p - 2]?.pos ?? doc.content.size;
+      const endPos = p <= breaks.length ? breaks[p - 1].pos : doc.content.size;
+      const htmlChunks: string[] = [];
+
+      doc.forEach((node, offset) => {
+        if (node.type.name === 'pageBreak') return;
+        if (offset >= startPos && offset < endPos) {
+          const domNode = editor.view.nodeDOM(offset);
+          if (domNode instanceof HTMLElement) {
+            const clone = domNode.cloneNode(true) as HTMLElement;
+            clone.querySelectorAll('.wp-no-print').forEach((el) => el.remove());
+            htmlChunks.push(clone.outerHTML);
+          }
+        }
+      });
+
+      pages.push({
+        pageNum: p,
+        headerText: pageSettings.headerEnabled
+          ? formatHeaderFooterText(pageSettings.headerText, {
+              title: documentTitle,
+              author: pageSettings.author,
+              page: p,
+              pages: total
+            })
+          : '',
+        footerText: pageSettings.footerEnabled
+          ? formatHeaderFooterText(pageSettings.footerText, {
+              title: documentTitle,
+              author: pageSettings.author,
+              page: p,
+              pages: total
+            })
+          : '',
+        bodyHtml: htmlChunks.join('')
+      });
+    }
+    return pages;
+  }, [showPrintPreview, editor, paginatedInfo, pageSettings, documentTitle, contentHtml]);
+
+  paginationConfigRef.current = {
+    enabled: pageSettings.viewMode === 'print-layout',
+    pageHeightPx: pageDims.heightPx,
+    marginTopPx: marginPx.top,
+    marginBottomPx: marginPx.bottom,
+    marginLeftPx: marginPx.left,
+    marginRightPx: marginPx.right,
+    headerEnabled: pageSettings.headerEnabled,
+    footerEnabled: pageSettings.footerEnabled,
+    headerText: pageSettings.headerText,
+    footerText: pageSettings.footerText,
+    docTitle: documentTitle,
+    docAuthor: pageSettings.author,
+    headerAlign: pageSettings.headerAlign,
+    footerAlign: pageSettings.footerAlign,
+    showPageNumbers: pageSettings.showPageNumbers,
+    onPaginationChange: setPaginatedInfo
+  };
+
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) return;
+    try {
+      const tr = editor.state.tr
+        .setMeta('recalculatePagination', true)
+        .setMeta('addToHistory', false);
+      editor.view.dispatch(tr);
+    } catch {
+      // ignore if view not mounted yet
+    }
+  }, [editor, pageSettings, documentTitle]);
 
   const printStyleCss = `@media print { @page { size: ${pageDims.widthMm}mm ${pageDims.heightMm}mm; margin: ${pageSettings.margins.top}mm ${pageSettings.margins.right}mm ${pageSettings.margins.bottom}mm ${pageSettings.margins.left}mm; } }`;
 
@@ -1539,27 +2179,81 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({ initialDocumentI
 
             <div className="canvas-divider" />
 
-            <label className="canvas-color-btn" title="Text Color">
+            <label
+              className="canvas-color-btn"
+              title="Text Color"
+              onMouseDown={() => {
+                if (editor) {
+                  savedColorSelRef.current = {
+                    from: editor.state.selection.from,
+                    to: editor.state.selection.to
+                  };
+                }
+              }}
+            >
               <span style={{ fontSize: '12px', fontWeight: 800, borderBottom: `3px solid ${textColor}` }}>A</span>
               <input
                 type="color"
                 aria-label="Text Color"
                 value={textColor}
+                onFocus={() => {
+                  if (editor && !savedColorSelRef.current) {
+                    savedColorSelRef.current = {
+                      from: editor.state.selection.from,
+                      to: editor.state.selection.to
+                    };
+                  }
+                }}
                 onChange={(e) => {
-                  setTextColor(e.target.value);
-                  editor?.chain().focus().setColor(e.target.value).run();
+                  const val = e.target.value;
+                  setTextColor(val);
+                  if (editor) {
+                    const sel = savedColorSelRef.current;
+                    if (sel && sel.to > sel.from) {
+                      editor.chain().focus().setTextSelection(sel).setColor(val).run();
+                    } else {
+                      editor.chain().focus().setColor(val).run();
+                    }
+                  }
                 }}
               />
             </label>
-            <label className="canvas-color-btn" title="Highlight Color">
+            <label
+              className="canvas-color-btn"
+              title="Highlight Color"
+              onMouseDown={() => {
+                if (editor) {
+                  savedColorSelRef.current = {
+                    from: editor.state.selection.from,
+                    to: editor.state.selection.to
+                  };
+                }
+              }}
+            >
               <Highlighter size={14} />
               <input
                 type="color"
                 aria-label="Highlight Color"
                 value={highlightColor}
+                onFocus={() => {
+                  if (editor && !savedColorSelRef.current) {
+                    savedColorSelRef.current = {
+                      from: editor.state.selection.from,
+                      to: editor.state.selection.to
+                    };
+                  }
+                }}
                 onChange={(e) => {
-                  setHighlightColor(e.target.value);
-                  editor?.chain().focus().toggleHighlight({ color: e.target.value }).run();
+                  const val = e.target.value;
+                  setHighlightColor(val);
+                  if (editor) {
+                    const sel = savedColorSelRef.current;
+                    if (sel && sel.to > sel.from) {
+                      editor.chain().focus().setTextSelection(sel).setHighlight({ color: val }).run();
+                    } else {
+                      editor.chain().focus().setHighlight({ color: val }).run();
+                    }
+                  }
                 }}
               />
             </label>
@@ -1722,27 +2416,32 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({ initialDocumentI
 
               <button
                 type="button"
-                className={`btn btn-outline btn-sm ${showLinkInput || editor?.isActive('link') ? 'active' : ''}`}
-                onClick={() => {
-                  const prevHref = (editor?.getAttributes('link')?.href as string) || '';
-                  setLinkUrlInput(prevHref);
-                  setShowLinkInput((v) => !v);
-                  setShowTableConfig(false);
-                  setShowImageInput(false);
-                  setShowSpecialChars(false);
-                }}
+                className={`btn btn-outline btn-sm ${showLinkDialog || showLinkInput || editor?.isActive('link') ? 'active' : ''}`}
+                onMouseDown={preventFocusLoss}
+                onClick={() => handleOpenLinkDialog(false)}
               >
                 <Link2 size={14} /> <span>Hyperlink</span>
               </button>
 
               {editor?.isActive('link') && (
-                <button
-                  type="button"
-                  className="btn btn-outline btn-sm"
-                  onClick={() => editor.chain().focus().unsetLink().run()}
-                >
-                  <Unlink size={14} /> <span>Remove Link</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    onMouseDown={preventFocusLoss}
+                    onClick={() => openSafeExternalUrl(editor.getAttributes('link')?.href as string)}
+                  >
+                    <span>Open Link</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    onMouseDown={preventFocusLoss}
+                    onClick={handleRemoveLink}
+                  >
+                    <Unlink size={14} /> <span>Remove Link</span>
+                  </button>
+                </>
               )}
 
               <button
@@ -1808,23 +2507,55 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({ initialDocumentI
             {isTableActive && (
               <div className="canvas-subbar">
                 <span style={{ fontSize: '11px', fontWeight: 700, color: '#6E56CF' }}>Table Tools:</span>
+                <button type="button" className="btn btn-outline btn-sm" onMouseDown={preventFocusLoss} onClick={() => editor?.chain().focus().addRowBefore().run()}>
+                  + Row Above
+                </button>
                 <button type="button" className="btn btn-outline btn-sm" onMouseDown={preventFocusLoss} onClick={() => editor?.chain().focus().addRowAfter().run()}>
-                  + Row
+                  + Row Below
+                </button>
+                <button type="button" className="btn btn-outline btn-sm" onMouseDown={preventFocusLoss} onClick={() => editor?.chain().focus().addColumnBefore().run()}>
+                  + Col Left
+                </button>
+                <button type="button" className="btn btn-outline btn-sm" onMouseDown={preventFocusLoss} onClick={() => editor?.chain().focus().addColumnAfter().run()}>
+                  + Col Right
                 </button>
                 <button type="button" className="btn btn-outline btn-sm" onMouseDown={preventFocusLoss} onClick={() => editor?.chain().focus().deleteRow().run()}>
                   - Row
                 </button>
-                <button type="button" className="btn btn-outline btn-sm" onMouseDown={preventFocusLoss} onClick={() => editor?.chain().focus().addColumnAfter().run()}>
-                  + Col
-                </button>
                 <button type="button" className="btn btn-outline btn-sm" onMouseDown={preventFocusLoss} onClick={() => editor?.chain().focus().deleteColumn().run()}>
                   - Col
+                </button>
+                <button type="button" className="btn btn-outline btn-sm" onMouseDown={preventFocusLoss} onClick={() => editor?.chain().focus().selectTableRow().run()}>
+                  Select Row
+                </button>
+                <button type="button" className="btn btn-outline btn-sm" onMouseDown={preventFocusLoss} onClick={() => editor?.chain().focus().selectTableColumn().run()}>
+                  Select Col
+                </button>
+                <button type="button" className="btn btn-outline btn-sm" onMouseDown={preventFocusLoss} onClick={() => editor?.chain().focus().selectEntireTable().run()}>
+                  Select Table
                 </button>
                 <button type="button" className="btn btn-outline btn-sm" onMouseDown={preventFocusLoss} onClick={() => editor?.chain().focus().mergeCells().run()}>
                   Merge Cells
                 </button>
                 <button type="button" className="btn btn-outline btn-sm" onMouseDown={preventFocusLoss} onClick={() => editor?.chain().focus().splitCell().run()}>
                   Split Cell
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-outline btn-sm"
+                  onMouseDown={preventFocusLoss}
+                  onClick={() => editor?.chain().focus().distributeColumnsEvenly(Math.max(360, pageDims.widthPx - marginPx.left - marginPx.right - 20)).run()}
+                >
+                  Distribute Cols
+                </button>
+                <button type="button" className="btn btn-outline btn-sm" onMouseDown={preventFocusLoss} onClick={() => handleMoveTable('up')}>
+                  Move Up
+                </button>
+                <button type="button" className="btn btn-outline btn-sm" onMouseDown={preventFocusLoss} onClick={() => handleMoveTable('down')}>
+                  Move Down
+                </button>
+                <button type="button" className="btn btn-outline btn-sm" onMouseDown={preventFocusLoss} onClick={() => setShowTableProps((v) => !v)}>
+                  Table Properties
                 </button>
                 <button type="button" className="btn btn-outline btn-sm" onMouseDown={preventFocusLoss} onClick={() => editor?.chain().focus().deleteTable().run()}>
                   Delete Table
@@ -1854,34 +2585,6 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({ initialDocumentI
                   {isUploadingImage ? 'Uploading...' : 'Upload Permanent Image'}
                 </button>
                 <input ref={imageFileRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" style={{ display: 'none' }} onChange={handleLocalImageFile} />
-              </div>
-            )}
-
-            {isImageActive && (
-              <div className="canvas-subbar">
-                <span style={{ fontSize: '11px', fontWeight: 700, color: '#6E56CF' }}>Image Layout:</span>
-                {(['25%', '50%', '75%', '100%'] as const).map((w) => (
-                  <button
-                    key={w}
-                    type="button"
-                    className="btn btn-outline btn-sm"
-                    onMouseDown={preventFocusLoss}
-                    onClick={() => editor?.chain().focus().updateImageLayout({ width: w }).run()}
-                  >
-                    {w}
-                  </button>
-                ))}
-                {(['left', 'center', 'right'] as const).map((a) => (
-                  <button
-                    key={a}
-                    type="button"
-                    className="btn btn-outline btn-sm"
-                    onMouseDown={preventFocusLoss}
-                    onClick={() => editor?.chain().focus().updateImageLayout({ align: a }).run()}
-                  >
-                    Align {a}
-                  </button>
-                ))}
               </div>
             )}
 
@@ -2101,15 +2804,18 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({ initialDocumentI
                 Page #
               </label>
 
-              <input
-                type="text"
-                aria-label="Document Author"
-                className="input-field"
-                style={{ width: '130px', padding: '4px 8px', fontSize: '12px' }}
-                placeholder="Author"
-                value={pageSettings.author}
-                onChange={(e) => updatePageSettings({ author: e.target.value })}
-              />
+              <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 600 }}>
+                Author:
+                <input
+                  type="text"
+                  aria-label="Document Author"
+                  className="input-field"
+                  style={{ width: '130px', padding: '4px 8px', fontSize: '12px' }}
+                  placeholder="Document Author"
+                  value={pageSettings.author}
+                  onChange={(e) => updatePageSettings({ author: e.target.value })}
+                />
+              </label>
             </div>
           </div>
         )}
@@ -2127,7 +2833,7 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({ initialDocumentI
                 value={findQuery}
                 onChange={(e) => {
                   setFindQuery(e.target.value);
-                  setLastFindIndex(0);
+                  setLastFindIndex(-1);
                 }}
               />
               <input
@@ -2144,7 +2850,7 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({ initialDocumentI
                 Match case
               </label>
               <button type="button" className="btn btn-outline btn-sm" onClick={handleFindNext}>
-                Find Next ({findMatches.length})
+                Find Next ({lastFindIndex >= 0 && findMatches.length > 0 ? `${lastFindIndex + 1}/${findMatches.length}` : findMatches.length})
               </button>
               <button type="button" className="btn btn-outline btn-sm" onClick={handleReplaceCurrent}>
                 <Replace size={13} /> <span>Replace</span>
@@ -2171,6 +2877,418 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({ initialDocumentI
               <span>{aiPanelOpen ? 'Hide AI Assistant' : 'Open AI Assistant Panel'}</span>
             </button>
             <span className="canvas-step-badge">Awaiting AI Gateway provider configuration</span>
+          </div>
+        )}
+
+        {isImageActive && (
+          <div className="canvas-subbar" aria-label="Contextual Image Toolbar">
+            <span style={{ fontSize: '11px', fontWeight: 700, color: '#6E56CF' }}>Image Tools:</span>
+            {(['left', 'center', 'right'] as const).map((a) => (
+              <button
+                key={a}
+                type="button"
+                className={`btn btn-outline btn-sm ${editor?.getAttributes('image')?.align === a ? 'active' : ''}`}
+                onMouseDown={preventFocusLoss}
+                onClick={() => editor?.chain().focus().updateImageLayout({ align: a }).run()}
+              >
+                Align {a[0].toUpperCase() + a.slice(1)}
+              </button>
+            ))}
+            {(['25%', '50%', '75%', '100%'] as const).map((w) => (
+              <button
+                key={w}
+                type="button"
+                className="btn btn-outline btn-sm"
+                onMouseDown={preventFocusLoss}
+                onClick={() => editor?.chain().focus().updateImageLayout({ width: w, height: null }).run()}
+              >
+                {w}
+              </button>
+            ))}
+            <label style={{ fontSize: '11px', fontWeight: 600 }}>
+              W:
+              <input
+                type="number"
+                min={48}
+                max={900}
+                aria-label="Image Width Px"
+                className="canvas-mini-input"
+                value={imgWidthInput}
+                onChange={(e) => setImgWidthInput(e.target.value)}
+              />
+            </label>
+            <label style={{ fontSize: '11px', fontWeight: 600 }}>
+              H:
+              <input
+                type="number"
+                min={36}
+                max={1200}
+                placeholder="auto"
+                aria-label="Image Height Px"
+                className="canvas-mini-input"
+                value={imgHeightInput}
+                onChange={(e) => setImgHeightInput(e.target.value)}
+              />
+            </label>
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              onMouseDown={preventFocusLoss}
+              onClick={() => {
+                const wNum = Math.max(48, Math.min(900, Number(imgWidthInput) || 240));
+                const hNum = Number(imgHeightInput);
+                editor
+                  ?.chain()
+                  .focus()
+                  .updateImageLayout({
+                    width: `${wNum}px`,
+                    height: Number.isFinite(hNum) && hNum >= 36 ? `${Math.round(hNum)}px` : null
+                  })
+                  .run();
+              }}
+            >
+              Resize
+            </button>
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              onMouseDown={preventFocusLoss}
+              onClick={() => editor?.chain().focus().updateImageLayout({ width: '100%', height: null }).run()}
+            >
+              Reset Size
+            </button>
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              disabled={isUploadingImage}
+              onMouseDown={preventFocusLoss}
+              onClick={() => replaceImageFileRef.current?.click()}
+            >
+              Replace Image
+            </button>
+            <input
+              ref={replaceImageFileRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              style={{ display: 'none' }}
+              onChange={handleReplaceImageFile}
+            />
+            <button
+              type="button"
+              className={`btn btn-outline btn-sm ${editor?.getAttributes('image')?.href ? 'active' : ''}`}
+              onMouseDown={preventFocusLoss}
+              onClick={() => handleOpenLinkDialog(true)}
+            >
+              <Link2 size={13} /> <span>{editor?.getAttributes('image')?.href ? 'Edit Hyperlink' : 'Add Hyperlink'}</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              onMouseDown={preventFocusLoss}
+              onClick={() => editor?.chain().focus().deleteSelection().run()}
+            >
+              <Trash2 size={13} /> <span>Delete Image</span>
+            </button>
+          </div>
+        )}
+
+        {(editor?.isActive('link') || (isImageActive && Boolean(editor?.getAttributes('image')?.href))) && (
+          <div className="canvas-subbar" aria-label="Contextual Link Bar">
+            <span style={{ fontSize: '11px', fontWeight: 700, color: '#6E56CF' }}>Active Link:</span>
+            <span
+              style={{
+                fontSize: '12px',
+                color: '#334155',
+                maxWidth: '340px',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap'
+              }}
+            >
+              {(isImageActive
+                ? (editor?.getAttributes('image')?.href as string)
+                : (editor?.getAttributes('link')?.href as string)) || ''}
+            </span>
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              onMouseDown={preventFocusLoss}
+              onClick={() => handleOpenLinkDialog(isImageActive)}
+            >
+              Edit Link
+            </button>
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              onMouseDown={preventFocusLoss}
+              onClick={() => {
+                const href = isImageActive
+                  ? (editor?.getAttributes('image')?.href as string)
+                  : (editor?.getAttributes('link')?.href as string);
+                openSafeExternalUrl(href);
+              }}
+            >
+              Open Link
+            </button>
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              onMouseDown={preventFocusLoss}
+              onClick={handleRemoveLink}
+            >
+              <Unlink size={13} /> <span>Remove Link</span>
+            </button>
+          </div>
+        )}
+
+        {isTableActive && activeTab !== 'Insert' && (
+          <div className="canvas-subbar" aria-label="Contextual Table Tools">
+            <span style={{ fontSize: '11px', fontWeight: 700, color: '#6E56CF' }}>Table Tools:</span>
+            <button type="button" className="btn btn-outline btn-sm" onMouseDown={preventFocusLoss} onClick={() => editor?.chain().focus().addRowBefore().run()}>
+              + Row Above
+            </button>
+            <button type="button" className="btn btn-outline btn-sm" onMouseDown={preventFocusLoss} onClick={() => editor?.chain().focus().addRowAfter().run()}>
+              + Row Below
+            </button>
+            <button type="button" className="btn btn-outline btn-sm" onMouseDown={preventFocusLoss} onClick={() => editor?.chain().focus().addColumnBefore().run()}>
+              + Col Left
+            </button>
+            <button type="button" className="btn btn-outline btn-sm" onMouseDown={preventFocusLoss} onClick={() => editor?.chain().focus().addColumnAfter().run()}>
+              + Col Right
+            </button>
+            <button type="button" className="btn btn-outline btn-sm" onMouseDown={preventFocusLoss} onClick={() => editor?.chain().focus().deleteRow().run()}>
+              - Row
+            </button>
+            <button type="button" className="btn btn-outline btn-sm" onMouseDown={preventFocusLoss} onClick={() => editor?.chain().focus().deleteColumn().run()}>
+              - Col
+            </button>
+            <button type="button" className="btn btn-outline btn-sm" onMouseDown={preventFocusLoss} onClick={() => editor?.chain().focus().selectTableRow().run()}>
+              Select Row
+            </button>
+            <button type="button" className="btn btn-outline btn-sm" onMouseDown={preventFocusLoss} onClick={() => editor?.chain().focus().selectTableColumn().run()}>
+              Select Col
+            </button>
+            <button type="button" className="btn btn-outline btn-sm" onMouseDown={preventFocusLoss} onClick={() => editor?.chain().focus().selectEntireTable().run()}>
+              Select Table
+            </button>
+            <button type="button" className="btn btn-outline btn-sm" onMouseDown={preventFocusLoss} onClick={() => editor?.chain().focus().mergeCells().run()}>
+              Merge Cells
+            </button>
+            <button type="button" className="btn btn-outline btn-sm" onMouseDown={preventFocusLoss} onClick={() => editor?.chain().focus().splitCell().run()}>
+              Split Cell
+            </button>
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              onMouseDown={preventFocusLoss}
+              onClick={() => editor?.chain().focus().distributeColumnsEvenly(Math.max(360, pageDims.widthPx - marginPx.left - marginPx.right - 20)).run()}
+            >
+              Distribute Cols
+            </button>
+            <button type="button" className="btn btn-outline btn-sm" onMouseDown={preventFocusLoss} onClick={() => handleMoveTable('up')}>
+              Move Up
+            </button>
+            <button type="button" className="btn btn-outline btn-sm" onMouseDown={preventFocusLoss} onClick={() => handleMoveTable('down')}>
+              Move Down
+            </button>
+            <button type="button" className={`btn btn-outline btn-sm ${showTableProps ? 'active' : ''}`} onMouseDown={preventFocusLoss} onClick={() => setShowTableProps((v) => !v)}>
+              Table Properties
+            </button>
+            <button type="button" className="btn btn-outline btn-sm" onMouseDown={preventFocusLoss} onClick={() => editor?.chain().focus().deleteTable().run()}>
+              Delete Table
+            </button>
+          </div>
+        )}
+
+        {isTableActive && (
+          <div className="canvas-subbar" aria-label="Cell Formatting">
+            <span style={{ fontSize: '11px', fontWeight: 700, color: '#6E56CF' }}>Cell Format:</span>
+            {(['left', 'center', 'right'] as const).map((al) => (
+              <button
+                key={al}
+                type="button"
+                className="btn btn-outline btn-sm"
+                onMouseDown={preventFocusLoss}
+                onClick={() => editor?.chain().focus().setCellAttribute('textAlign', al).run()}
+              >
+                Cell {al[0].toUpperCase() + al.slice(1)}
+              </button>
+            ))}
+            {(['top', 'middle', 'bottom'] as const).map((va) => (
+              <button
+                key={va}
+                type="button"
+                className="btn btn-outline btn-sm"
+                onMouseDown={preventFocusLoss}
+                onClick={() => editor?.chain().focus().setCellAttribute('verticalAlign', va).run()}
+              >
+                V-{va[0].toUpperCase() + va.slice(1)}
+              </button>
+            ))}
+            <label
+              className="canvas-color-btn"
+              title="Cell Background Color"
+              style={{ width: 'auto', padding: '0 8px', gap: '4px', fontSize: '11px', fontWeight: 600 }}
+              onMouseDown={() => {
+                if (editor) {
+                  savedColorSelRef.current = { from: editor.state.selection.from, to: editor.state.selection.to };
+                }
+              }}
+            >
+              <span>Cell Fill</span>
+              <span style={{ width: '12px', height: '12px', borderRadius: '3px', background: cellBgColor, border: '1px solid #CBD5E1' }} />
+              <input
+                type="color"
+                aria-label="Cell Background Color"
+                value={cellBgColor}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setCellBgColor(val);
+                  editor?.chain().focus().setCellAttribute('backgroundColor', val).run();
+                }}
+              />
+            </label>
+          </div>
+        )}
+
+        {isTableActive && showTableProps && (
+          <div className="canvas-subbar" aria-label="Table Properties">
+            <span style={{ fontSize: '11px', fontWeight: 700, color: '#6E56CF' }}>Table Properties:</span>
+            <label style={{ fontSize: '11px', fontWeight: 600 }}>
+              Width:
+              <select
+                aria-label="Table Width"
+                className="canvas-select"
+                style={{ marginLeft: '4px' }}
+                value={(editor?.getAttributes('table')?.tableWidth as string) || '100%'}
+                onChange={(e) => editor?.chain().focus().setTableProperties({ tableWidth: e.target.value }).run()}
+              >
+                <option value="100%">100%</option>
+                <option value="75%">75%</option>
+                <option value="50%">50%</option>
+                <option value="500px">500px</option>
+                <option value="360px">360px</option>
+              </select>
+            </label>
+            <label style={{ fontSize: '11px', fontWeight: 600 }}>
+              Align:
+              <select
+                aria-label="Table Alignment"
+                className="canvas-select"
+                style={{ marginLeft: '4px' }}
+                value={(editor?.getAttributes('table')?.tableAlign as string) || 'left'}
+                onChange={(e) => editor?.chain().focus().setTableProperties({ tableAlign: e.target.value }).run()}
+              >
+                <option value="left">Left</option>
+                <option value="center">Center</option>
+                <option value="right">Right</option>
+              </select>
+            </label>
+            <label style={{ fontSize: '11px', fontWeight: 600 }}>
+              Padding:
+              <select
+                aria-label="Cell Padding"
+                className="canvas-select"
+                style={{ marginLeft: '4px' }}
+                value={(editor?.getAttributes('table')?.cellPadding as string) || '8px 10px'}
+                onChange={(e) => editor?.chain().focus().setTableProperties({ cellPadding: e.target.value }).run()}
+              >
+                <option value="4px 6px">Compact</option>
+                <option value="8px 10px">Normal</option>
+                <option value="12px 16px">Relaxed</option>
+              </select>
+            </label>
+            <label style={{ fontSize: '11px', fontWeight: 600 }}>
+              Spacing:
+              <select
+                aria-label="Cell Spacing"
+                className="canvas-select"
+                style={{ marginLeft: '4px' }}
+                value={(editor?.getAttributes('table')?.cellSpacing as string) || '0px'}
+                onChange={(e) => editor?.chain().focus().setTableProperties({ cellSpacing: e.target.value }).run()}
+              >
+                <option value="0px">0px</option>
+                <option value="2px">2px</option>
+                <option value="4px">4px</option>
+                <option value="6px">6px</option>
+              </select>
+            </label>
+            <label style={{ fontSize: '11px', fontWeight: 600 }}>
+              Border:
+              <select
+                aria-label="Border Style"
+                className="canvas-select"
+                style={{ marginLeft: '4px' }}
+                value={(editor?.getAttributes('table')?.borderStyle as string) || 'solid'}
+                onChange={(e) => editor?.chain().focus().setTableProperties({ borderStyle: e.target.value }).run()}
+              >
+                <option value="solid">Solid</option>
+                <option value="dashed">Dashed</option>
+                <option value="dotted">Dotted</option>
+                <option value="none">None</option>
+              </select>
+            </label>
+            <select
+              aria-label="Border Width"
+              className="canvas-select"
+              value={(editor?.getAttributes('table')?.borderWidth as string) || '1px'}
+              onChange={(e) => editor?.chain().focus().setTableProperties({ borderWidth: e.target.value }).run()}
+            >
+              <option value="1px">1px</option>
+              <option value="2px">2px</option>
+              <option value="3px">3px</option>
+            </select>
+            <label className="canvas-color-btn" title="Table Border Color">
+              <span style={{ fontSize: '10px', fontWeight: 700 }}>Bdr</span>
+              <input
+                type="color"
+                aria-label="Border Color"
+                value={(editor?.getAttributes('table')?.borderColor as string) || '#CBD5E1'}
+                onChange={(e) => editor?.chain().focus().setTableProperties({ borderColor: e.target.value }).run()}
+              />
+            </label>
+            <label style={{ fontSize: '11px', fontWeight: 600 }}>
+              Col W:
+              <input
+                type="number"
+                min={40}
+                max={800}
+                aria-label="Column Width Px"
+                className="canvas-mini-input"
+                value={tableColWidthInput}
+                onChange={(e) => setTableColWidthInput(Number(e.target.value) || 80)}
+              />
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                style={{ marginLeft: '4px' }}
+                onMouseDown={preventFocusLoss}
+                onClick={() => editor?.chain().focus().setColumnWidthPx(tableColWidthInput).run()}
+              >
+                Set
+              </button>
+            </label>
+            <label style={{ fontSize: '11px', fontWeight: 600 }}>
+              Row H:
+              <input
+                type="number"
+                min={24}
+                max={400}
+                aria-label="Row Height Px"
+                className="canvas-mini-input"
+                value={tableRowHeightInput}
+                onChange={(e) => setTableRowHeightInput(Number(e.target.value) || 40)}
+              />
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                style={{ marginLeft: '4px' }}
+                onMouseDown={preventFocusLoss}
+                onClick={() => editor?.chain().focus().setRowHeight(`${tableRowHeightInput}px`).run()}
+              >
+                Set
+              </button>
+            </label>
           </div>
         )}
       </div>
@@ -2213,6 +3331,11 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({ initialDocumentI
               <div
                 ref={sheetRef}
                 className="wp-page-sheet"
+                onMouseMove={handleSheetMouseMove}
+                onMouseLeave={() => {
+                  setHoveredTableInfo(null);
+                  scheduleHideLinkTooltip();
+                }}
                 style={{
                   width: `${pageDims.widthPx}px`,
                   minHeight: `${pageDims.heightPx}px`,
@@ -2222,13 +3345,85 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({ initialDocumentI
                   paddingLeft: `${marginPx.left}px`
                 }}
               >
+                {hoveredLinkInfo && (
+                  <div
+                    className="wp-link-tooltip wp-no-print"
+                    role="tooltip"
+                    aria-label="Hyperlink Preview Tooltip"
+                    style={{
+                      top: `${hoveredLinkInfo.top}px`,
+                      left: `${hoveredLinkInfo.left}px`
+                    }}
+                    onMouseEnter={() => {
+                      if (linkHideTimerRef.current) {
+                        window.clearTimeout(linkHideTimerRef.current);
+                        linkHideTimerRef.current = null;
+                      }
+                    }}
+                    onMouseLeave={scheduleHideLinkTooltip}
+                  >
+                    <span className="wp-link-tooltip-url" title={hoveredLinkInfo.href}>
+                      {hoveredLinkInfo.href}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onMouseDown={preventFocusLoss}
+                      onClick={() => openSafeExternalUrl(hoveredLinkInfo.href)}
+                    >
+                      Open Link
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-sm"
+                      onMouseDown={preventFocusLoss}
+                      onClick={() => {
+                        setHoveredLinkInfo(null);
+                        handleOpenLinkDialog(hoveredLinkInfo.kind === 'image');
+                      }}
+                    >
+                      Edit
+                    </button>
+                    <span style={{ fontSize: '10.5px', color: '#64748B' }}>Ctrl+Click</span>
+                  </div>
+                )}
+                {hoveredTableInfo && (
+                  <button
+                    type="button"
+                    className="wp-table-move-handle wp-no-print"
+                    aria-label="Move or Select Table"
+                    title="Drag to move table or click to select table"
+                    style={{
+                      top: `${Math.max(4, hoveredTableInfo.top - 10)}px`,
+                      left: `${Math.max(4, hoveredTableInfo.left - 18)}px`
+                    }}
+                    onMouseDown={handleTableMoveHandleMouseDown}
+                  >
+                    <Move size={12} />
+                  </button>
+                )}
+                {tableDropLineTop !== null && (
+                  <div
+                    className="wp-table-drop-line wp-no-print"
+                    style={{ top: `${tableDropLineTop}px` }}
+                  />
+                )}
                 {pageSettings.headerEnabled && (
                   <div
                     className="wp-header-region"
-                    style={{ textAlign: pageSettings.headerAlign }}
+                    data-align={pageSettings.headerAlign}
+                    style={{
+                      textAlign: pageSettings.headerAlign,
+                      height: `${HEADER_BOX_PX}px`
+                    }}
                     contentEditable
                     suppressContentEditableWarning
-                    onBlur={(e) => updatePageSettings({ headerText: e.currentTarget.innerText })}
+                    onBlur={(e) => {
+                      const edited = e.currentTarget.innerText.trim();
+                      if (edited !== renderedHeaderText.trim()) {
+                        updatePageSettings({ headerText: e.currentTarget.innerText });
+                      }
+                    }}
                   >
                     {renderedHeaderText}
                   </div>
@@ -2236,11 +3431,26 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({ initialDocumentI
 
                 <EditorContent editor={editor} />
 
-                {pageSettings.footerEnabled && (
-                  <div className="wp-footer-region" style={{ textAlign: pageSettings.footerAlign }}>
-                    <span>{renderedFooterText}</span>
+                <div
+                  className="wp-last-page-filler"
+                  style={{ height: `${paginatedInfo.lastPageFillerPx}px` }}
+                />
+
+                {(pageSettings.footerEnabled || pageSettings.showPageNumbers) && (
+                  <div
+                    className="wp-footer-region"
+                    data-align={pageSettings.footerAlign}
+                    style={{
+                      textAlign: pageSettings.footerAlign,
+                      height: `${FOOTER_BOX_PX}px`
+                    }}
+                  >
+                    {pageSettings.footerAlign === 'center' && <span className="wp-footer-spacer" />}
+                    <span className="wp-footer-text">{renderedFooterText}</span>
                     {pageSettings.showPageNumbers && (
-                      <span className="wp-page-number">Page 1 of {estimatedPageCount}</span>
+                      <span className="wp-page-number">
+                        Page {estimatedPageCount} of {estimatedPageCount}
+                      </span>
                     )}
                   </div>
                 )}
@@ -2501,6 +3711,115 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({ initialDocumentI
         </div>
       )}
 
+      {/* Hyperlink Dialog */}
+      {showLinkDialog && (
+        <div className="wp-preview-overlay wp-no-print" role="dialog" aria-label="Hyperlink Dialog">
+          <div className="wp-preview-modal" style={{ maxWidth: '460px', height: 'auto' }}>
+            <div className="wp-preview-header">
+              <strong>
+                {savedLinkTargetRef.current?.kind === 'image'
+                  ? 'Image Hyperlink'
+                  : savedLinkTargetRef.current?.href
+                  ? 'Edit Hyperlink'
+                  : 'Insert Hyperlink'}
+              </strong>
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                onClick={() => {
+                  setShowLinkDialog(false);
+                  setLinkErrorText(null);
+                }}
+              >
+                <X size={14} />
+              </button>
+            </div>
+            <div style={{ padding: '18px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              {savedLinkTargetRef.current?.kind === 'text' && savedLinkTargetRef.current.from === savedLinkTargetRef.current.to && (
+                <label style={{ fontSize: '12px', fontWeight: 600, color: '#334155', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                  Display Text
+                  <input
+                    type="text"
+                    className="input-field"
+                    aria-label="Hyperlink Text"
+                    placeholder="Link label (defaults to URL)"
+                    value={linkTextInput}
+                    onChange={(e) => setLinkTextInput(e.target.value)}
+                  />
+                </label>
+              )}
+              {savedLinkTargetRef.current?.kind === 'text' && savedLinkTargetRef.current.from < savedLinkTargetRef.current.to && (
+                <div style={{ fontSize: '12px', color: '#475569', background: '#F8FAFC', padding: '8px 10px', borderRadius: '6px', border: '1px solid #E2E8F0' }}>
+                  <strong>Selected Text:</strong> {savedLinkTargetRef.current.text}
+                </div>
+              )}
+              {savedLinkTargetRef.current?.kind === 'image' && (
+                <div style={{ fontSize: '12px', color: '#475569', background: '#F8FAFC', padding: '8px 10px', borderRadius: '6px', border: '1px solid #E2E8F0' }}>
+                  Target: <strong>Selected Image</strong> (Ctrl+Click image in editor to open)
+                </div>
+              )}
+              <label style={{ fontSize: '12px', fontWeight: 600, color: '#334155', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                URL (https://, http://, mailto:, tel:)
+                <input
+                  type="text"
+                  className="input-field"
+                  aria-label="Hyperlink URL"
+                  placeholder="https://example.com or mailto:team@example.com"
+                  value={linkUrlInput}
+                  onChange={(e) => {
+                    setLinkUrlInput(e.target.value);
+                    setLinkErrorText(null);
+                  }}
+                />
+              </label>
+              {linkErrorText && (
+                <div role="alert" style={{ fontSize: '12px', color: '#B91C1C', background: '#FEF2F2', padding: '6px 10px', borderRadius: '6px', border: '1px solid #FCA5A5' }}>
+                  {linkErrorText}
+                </div>
+              )}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginTop: '4px', flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  {savedLinkTargetRef.current?.href && (
+                    <>
+                      <button type="button" className="btn btn-outline btn-sm" onClick={handleRemoveLink}>
+                        <Unlink size={13} /> <span>Remove Link</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-sm"
+                        onClick={() => {
+                          const v = validateAndNormalizeHref(linkUrlInput);
+                          if (v.ok && v.href) {
+                            window.open(v.href, '_blank', 'noopener,noreferrer');
+                          }
+                        }}
+                      >
+                        <span>Open Link</span>
+                      </button>
+                    </>
+                  )}
+                </div>
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    onClick={() => {
+                      setShowLinkDialog(false);
+                      setLinkErrorText(null);
+                    }}
+                  >
+                    Cancel
+                  </button>
+                  <button type="button" className="btn btn-primary btn-sm" onClick={handleApplyLink}>
+                    Apply Link
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Delete Confirmation Modal */}
       {confirmDeleteDoc && (
         <div className="wp-preview-overlay wp-no-print" role="dialog" aria-label="Confirm Delete Document">
@@ -2532,7 +3851,7 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({ initialDocumentI
           <div className="wp-preview-modal">
             <div className="wp-preview-header">
               <div>
-                <strong>Print Preview</strong> — {PAGE_DIMENSIONS_MM[pageSettings.pageSize].label}, {pageSettings.orientation}
+                <strong>Print Preview</strong> — {PAGE_DIMENSIONS_MM[pageSettings.pageSize].label}, {pageSettings.orientation} ({printPreviewPages.length} {printPreviewPages.length === 1 ? 'Page' : 'Pages'})
               </div>
               <div style={{ display: 'flex', gap: '8px' }}>
                 <button type="button" className="btn btn-primary btn-sm" onClick={() => window.print()}>
@@ -2544,33 +3863,51 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({ initialDocumentI
               </div>
             </div>
             <div className="wp-preview-body">
-              <div
-                className="wp-page-sheet"
-                style={{
-                  width: `${pageDims.widthPx}px`,
-                  minHeight: `${pageDims.heightPx}px`,
-                  paddingTop: `${marginPx.top}px`,
-                  paddingRight: `${marginPx.right}px`,
-                  paddingBottom: `${marginPx.bottom}px`,
-                  paddingLeft: `${marginPx.left}px`,
-                  margin: '0 auto'
-                }}
-              >
-                {pageSettings.headerEnabled && (
-                  <div className="wp-header-region" style={{ textAlign: pageSettings.headerAlign }}>
-                    {renderedHeaderText}
-                  </div>
-                )}
-                <div className="canvas-editor-area" dangerouslySetInnerHTML={{ __html: contentHtml }} />
-                {pageSettings.footerEnabled && (
-                  <div className="wp-footer-region" style={{ textAlign: pageSettings.footerAlign }}>
-                    <span>{renderedFooterText}</span>
-                    {pageSettings.showPageNumbers && (
-                      <span className="wp-page-number">Page 1 of {estimatedPageCount}</span>
-                    )}
-                  </div>
-                )}
-              </div>
+              {printPreviewPages.map((pg) => (
+                <div
+                  key={pg.pageNum}
+                  className="wp-page-sheet wp-preview-page"
+                  data-preview-page={pg.pageNum}
+                  style={{
+                    width: `${pageDims.widthPx}px`,
+                    height: `${pageDims.heightPx}px`,
+                    paddingTop: `${marginPx.top}px`,
+                    paddingRight: `${marginPx.right}px`,
+                    paddingBottom: `${marginPx.bottom}px`,
+                    paddingLeft: `${marginPx.left}px`,
+                    margin: '0 auto'
+                  }}
+                >
+                  {pageSettings.headerEnabled && (
+                    <div
+                      className="wp-header-region"
+                      data-align={pageSettings.headerAlign}
+                      style={{ textAlign: pageSettings.headerAlign, height: `${HEADER_BOX_PX}px` }}
+                    >
+                      {pg.headerText}
+                    </div>
+                  )}
+                  <div
+                    className="canvas-editor-area wp-preview-page-body"
+                    dangerouslySetInnerHTML={{ __html: pg.bodyHtml }}
+                  />
+                  {(pageSettings.footerEnabled || pageSettings.showPageNumbers) && (
+                    <div
+                      className="wp-footer-region"
+                      data-align={pageSettings.footerAlign}
+                      style={{ textAlign: pageSettings.footerAlign, height: `${FOOTER_BOX_PX}px` }}
+                    >
+                      {pageSettings.footerAlign === 'center' && <span className="wp-footer-spacer" />}
+                      <span className="wp-footer-text">{pg.footerText}</span>
+                      {pageSettings.showPageNumbers && (
+                        <span className="wp-page-number">
+                          Page {pg.pageNum} of {printPreviewPages.length}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ))}
             </div>
           </div>
         </div>
