@@ -15,7 +15,8 @@ import { VideoStorageService } from '../services/video/videoStorageService.js';
 import {
   VideoProjectError,
   VideoProjectService,
-  checkLocalFfmpegAvailability
+  checkLocalFfmpegAvailability,
+  checkVideoSchemaReady
 } from '../services/video/videoProjectService.js';
 import {
   cancelProjectExport,
@@ -125,6 +126,7 @@ export const VideoController = {
    */
   async health(req, res) {
     const localFf = await checkLocalFfmpegAvailability();
+    const schemaReady = await checkVideoSchemaReady();
     const redisConnected = Boolean(config.redis?.enabled) && isRedisReady();
 
     try {
@@ -146,7 +148,8 @@ export const VideoController = {
         exportInfrastructure: {
           ffmpegAvailable: Boolean((localFf.ffmpegAvailable && localFf.ffprobeAvailable) || (engineHealth?.ffmpeg_available && engineHealth?.ffprobe_available)),
           redisConnected,
-          storageProvider: VideoStorageService.getProvider()
+          storageProvider: VideoStorageService.getProvider(),
+          schemaReady
         },
         upload: {
           maxVideoUploadMb: config.video?.maxVideoUploadMb || 250,
@@ -165,7 +168,8 @@ export const VideoController = {
         exportInfrastructure: {
           ffmpegAvailable: Boolean(localFf.ffmpegAvailable && localFf.ffprobeAvailable),
           redisConnected,
-          storageProvider: VideoStorageService.getProvider()
+          storageProvider: VideoStorageService.getProvider(),
+          schemaReady
         },
         upload: {
           maxVideoUploadMb: config.video?.maxVideoUploadMb || 250,

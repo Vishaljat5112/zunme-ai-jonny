@@ -124,12 +124,25 @@ export const VideoGenerationStudio: React.FC = () => {
   useEffect(() => {
     loadHealth();
     loadAssets();
-    loadProjects();
     return () => {
       if (pollTimerRef.current) window.clearInterval(pollTimerRef.current);
       if (exportPollTimerRef.current) window.clearInterval(exportPollTimerRef.current);
     };
-  }, [loadHealth, loadAssets, loadProjects]);
+  }, [loadHealth, loadAssets]);
+
+  useEffect(() => {
+    if (healthLoading) return;
+    if (health?.exportInfrastructure?.schemaReady === false) {
+      setProjects([]);
+      setProjectsError(
+        'Video Studio database migration (010_video_studio_schema.sql) is pending approval/backup. Video upload and preview remain available.'
+      );
+      return;
+    }
+    if (health?.exportInfrastructure?.schemaReady === true) {
+      loadProjects();
+    }
+  }, [healthLoading, health?.exportInfrastructure?.schemaReady, loadProjects]);
 
   const stopPolling = () => {
     if (pollTimerRef.current) {
@@ -480,6 +493,7 @@ export const VideoGenerationStudio: React.FC = () => {
             models={health?.models || []}
             projects={projects}
             selectedProjectId={selectedProject?.id || null}
+            engineReady={engineReady}
             maxSourceImageMb={health?.upload?.maxSourceImageMb || 20}
             isSubmitting={isSubmitting}
             onSubmit={handleSubmitI2V}

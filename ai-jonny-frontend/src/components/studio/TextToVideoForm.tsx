@@ -217,7 +217,8 @@ export const TextToVideoForm: React.FC<TextToVideoFormProps> = ({
       <button
         type="submit"
         className="btn btn-primary btn-block"
-        disabled={isSubmitting || prompt.trim().length < 3}
+        disabled={!engineReady || isSubmitting || prompt.trim().length < 3}
+        title={!engineReady ? 'Requires self-hosted FastAPI Video AI Engine with GPU CUDA & Redis online' : undefined}
         style={{ padding: '12px', justifyContent: 'center' }}
       >
         {isSubmitting ? (
@@ -228,10 +229,15 @@ export const TextToVideoForm: React.FC<TextToVideoFormProps> = ({
         ) : (
           <>
             <Video size={15} />
-            <span>{engineReady ? 'Generate Video (T2V)' : 'Submit Text-to-Video Job'}</span>
+            <span>{engineReady ? 'Generate Video (T2V)' : 'GPU Engine Offline (T2V Unavailable)'}</span>
           </>
         )}
       </button>
+      {!engineReady && (
+        <div style={{ fontSize: '11.5px', color: '#92400E', lineHeight: 1.4 }}>
+          Text-to-Video requires a running FastAPI GPU worker (CUDA + Redis + FFmpeg). Use the Upload tab to preview local videos anytime.
+        </div>
+      )}
     </form>
   );
 };
