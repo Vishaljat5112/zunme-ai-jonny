@@ -661,6 +661,54 @@ export const AppShell: React.FC = () => {
               </NavLink>
 
               <NavLink
+                to="/social/campaigns"
+                className={() => `sidebar-nav-item ${location.pathname === '/social/campaigns' || location.search.includes('tab=campaigns') ? 'active' : ''}`}
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  window.dispatchEvent(new CustomEvent('switch-social-tab', { detail: 'campaigns' }));
+                }}
+              >
+                <Sparkles size={17} />
+                <span>Campaigns</span>
+              </NavLink>
+
+              <NavLink
+                to="/social/approvals"
+                className={() => `sidebar-nav-item ${location.pathname === '/social/approvals' || location.search.includes('tab=approvals') ? 'active' : ''}`}
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  window.dispatchEvent(new CustomEvent('switch-social-tab', { detail: 'approvals' }));
+                }}
+              >
+                <ShieldCheck size={17} />
+                <span>Approvals & Team</span>
+              </NavLink>
+
+              <NavLink
+                to="/social/automation"
+                className={() => `sidebar-nav-item ${location.pathname === '/social/automation' || location.search.includes('tab=automation') ? 'active' : ''}`}
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  window.dispatchEvent(new CustomEvent('switch-social-tab', { detail: 'automation' }));
+                }}
+              >
+                <Clock size={17} />
+                <span>Automation & Reminders</span>
+              </NavLink>
+
+              <NavLink
+                to="/social/analytics"
+                className={() => `sidebar-nav-item ${location.pathname === '/social/analytics' || location.search.includes('tab=analytics') ? 'active' : ''}`}
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  window.dispatchEvent(new CustomEvent('switch-social-tab', { detail: 'analytics' }));
+                }}
+              >
+                <BarChart2 size={17} />
+                <span>Analytics</span>
+              </NavLink>
+
+              <NavLink
                 to="/social/settings"
                 className={() => `sidebar-nav-item ${location.pathname === '/social/settings' || location.search.includes('tab=settings') ? 'active' : ''}`}
                 onClick={() => {

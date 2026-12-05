@@ -52,6 +52,9 @@ apiRouter.post('/auth/register', AuthController.register);
 apiRouter.post('/auth/login', AuthController.login);
 apiRouter.post('/auth/persona-login', AuthController.personaLogin);
 
+// Public Social OAuth Callback (authenticated via single-use CSRF state in MySQL)
+apiRouter.get('/social/oauth/:platform/callback', SocialController.handleOAuthCallback);
+
 // Authenticated Routes
 apiRouter.use(authMiddleware);
 
@@ -249,14 +252,47 @@ apiRouter.patch('/ads/campaigns/:id', requireAuth, AdsController.updateCampaign)
 apiRouter.delete('/ads/campaigns/:id', requireAuth, AdsController.deleteCampaign);
 
 // 11. Social Scheduler
+apiRouter.get('/social/oauth/status', requireAuth, SocialController.getOAuthStatus);
+apiRouter.get('/social/oauth/:platform/authorize', requireAuth, SocialController.authorizeOAuth);
 apiRouter.get('/social/accounts', requireAuth, SocialController.listAccounts);
 apiRouter.post('/social/accounts/connect', requireAuth, SocialController.connectAccount);
+apiRouter.patch('/social/accounts/:id', requireAuth, SocialController.updateAccount);
+apiRouter.post('/social/accounts/:id/refresh', requireAuth, SocialController.refreshAccountToken);
 apiRouter.delete('/social/accounts/:id', requireAuth, SocialController.disconnectAccount);
 apiRouter.get('/social/posts', requireAuth, SocialController.listPosts);
 apiRouter.post('/social/posts', requireAuth, SocialController.createPost);
 apiRouter.patch('/social/posts/:id', requireAuth, SocialController.updatePost);
 apiRouter.delete('/social/posts/:id', requireAuth, SocialController.deletePost);
 apiRouter.get('/social/calendar', requireAuth, SocialController.getCalendar);
+apiRouter.get('/social/analytics', requireAuth, SocialController.getAnalytics);
+apiRouter.get('/social/analytics/export', requireAuth, SocialController.exportAnalyticsCsv);
+apiRouter.get('/social/team', requireAuth, SocialController.listTeamMembers);
+apiRouter.patch('/social/team/:userId', requireAuth, SocialController.updateTeamMemberRole);
+apiRouter.get('/social/approvals', requireAuth, SocialController.listApprovalQueue);
+apiRouter.get('/social/posts/:id/approval', requireAuth, SocialController.getPostApprovalDetails);
+apiRouter.post('/social/posts/:id/assign', requireAuth, SocialController.assignPostTeam);
+apiRouter.post('/social/posts/:id/submit-approval', requireAuth, SocialController.submitPostForApproval);
+apiRouter.post('/social/posts/:id/review', requireAuth, SocialController.reviewPost);
+apiRouter.post('/social/posts/:id/comments', requireAuth, SocialController.addPostComment);
+apiRouter.post('/social/campaigns/:id/assign-reviewer', requireAuth, SocialController.assignCampaignReviewer);
+apiRouter.get('/social/notifications', requireAuth, SocialController.listNotifications);
+apiRouter.patch('/social/notifications/:id/read', requireAuth, SocialController.markNotificationRead);
+apiRouter.post('/social/notifications/read-all', requireAuth, SocialController.markAllNotificationsRead);
+apiRouter.get('/social/settings/automation', requireAuth, SocialController.getAutomationSettings);
+apiRouter.put('/social/settings/automation', requireAuth, SocialController.updateAutomationSettings);
+apiRouter.get('/social/automation/overview', requireAuth, SocialController.getAutomationOverview);
+apiRouter.post('/social/automation/run-check', requireAuth, SocialController.triggerAutomationCheck);
+apiRouter.post('/social/posts/:id/reschedule', requireAuth, SocialController.reschedulePost);
+apiRouter.post('/social/posts/:id/cancel', requireAuth, SocialController.cancelScheduledPost);
+apiRouter.post('/social/ai/generate', requireAuth, SocialController.generateAiContent);
+apiRouter.get('/social/campaigns', requireAuth, SocialController.listCampaigns);
+apiRouter.post('/social/campaigns', requireAuth, SocialController.createCampaign);
+apiRouter.get('/social/campaigns/:id', requireAuth, SocialController.getCampaignDetail);
+apiRouter.patch('/social/campaigns/:id', requireAuth, SocialController.updateCampaign);
+apiRouter.delete('/social/campaigns/:id', requireAuth, SocialController.deleteCampaign);
+apiRouter.post('/social/campaigns/:id/posts', requireAuth, SocialController.assignPostToCampaign);
+apiRouter.delete('/social/campaigns/:id/posts/:postId', requireAuth, SocialController.removePostFromCampaign);
+apiRouter.get('/social/campaigns/:id/export', requireAuth, SocialController.exportCampaignCsv);
 
 // 12. Zunme Store (Catalog public; orders require auth)
 apiRouter.get('/store/products', StoreController.listProducts);

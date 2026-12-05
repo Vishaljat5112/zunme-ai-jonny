@@ -629,6 +629,49 @@ class ApiClient {
     return res.attachments || [];
   }
 
+  public uploadFilesWithProgress(
+    conversationId: string,
+    files: File[],
+    onProgress?: (percent: number) => void
+  ): Promise<AttachmentItem[]> {
+    return new Promise((resolve, reject) => {
+      const formData = new FormData();
+      formData.append('conversationId', conversationId);
+      for (const file of files) {
+        formData.append('files', file);
+      }
+
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', `${this.baseUrl}/attachments/upload`);
+      const token = this.getToken();
+      if (token) {
+        xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+      }
+
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable && onProgress) {
+          onProgress(Math.round((event.loaded / event.total) * 100));
+        }
+      };
+
+      xhr.onload = () => {
+        try {
+          const parsed = JSON.parse(xhr.responseText || '{}');
+          if (xhr.status >= 200 && xhr.status < 300 && parsed.success) {
+            resolve(parsed.attachments || []);
+          } else {
+            reject(new Error(parsed.error || `Upload failed (${xhr.status})`));
+          }
+        } catch {
+          reject(new Error(`Upload failed (${xhr.status})`));
+        }
+      };
+
+      xhr.onerror = () => reject(new Error('Network error while uploading file.'));
+      xhr.send(formData);
+    });
+  }
+
   public getAttachmentUrl(id: string): string {
     return `${this.baseUrl}/attachments/${encodeURIComponent(id)}/file`;
   }
@@ -1307,17 +1350,56 @@ class ApiClient {
 
   // --- Social Scheduler Endpoints ---
 
+  public async getSocialOAuthStatus(): Promise<{
+    success: boolean;
+    platforms: Record<string, { configured: boolean; label: string; requiredEnvVars: string[]; callbackUrl: string; scopes: string[]; supportsRefresh: boolean }>;
+  }> {
+    return this.request('/social/oauth/status', { method: 'GET' });
+  }
+
+  public async authorizeSocialOAuth(platform: string): Promise<{
+    success: boolean;
+    authUrl: string;
+    state: string;
+    platform: string;
+    callbackUrl: string;
+  }> {
+    return this.request(`/social/oauth/${encodeURIComponent(platform)}/authorize`, { method: 'GET' });
+  }
+
+  public async refreshSocialAccount(id: string): Promise<{ success: boolean; account: Record<string, unknown> }> {
+    return this.request(`/social/accounts/${encodeURIComponent(id)}/refresh`, { method: 'POST' });
+  }
+
   public async getSocialAccounts(): Promise<{ success: boolean; accounts: Array<Record<string, unknown>> }> {
     return this.request('/social/accounts', { method: 'GET' });
   }
 
   public async connectSocialAccount(data: {
     platform: string;
-    accountHandle: string;
+    accountName: string;
+    profileUrl: string;
+    description?: string;
+    accountHandle?: string;
     avatarUrl?: string;
   }): Promise<{ success: boolean; account: Record<string, unknown> }> {
     return this.request('/social/accounts/connect', {
       method: 'POST',
+      body: JSON.stringify(data)
+    });
+  }
+
+  public async updateSocialAccount(
+    id: string,
+    data: {
+      platform?: string;
+      accountName?: string;
+      profileUrl?: string;
+      description?: string;
+    }
+  ): Promise<{ success: boolean; account: Record<string, unknown> }> {
+    return this.request(`/social/accounts/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
       body: JSON.stringify(data)
     });
   }
@@ -1332,10 +1414,16 @@ class ApiClient {
 
   public async createSocialPost(data: {
     platform: string;
+    platforms?: string[];
     title: string;
     content?: string;
     format?: string;
+    hasMedia?: boolean;
+    attachmentId?: string | null;
+    mediaUrl?: string | null;
+    mediaType?: string | null;
     scheduledDate: string;
+    scheduledTime?: string;
     status?: string;
   }): Promise<{ success: boolean; post: Record<string, unknown> }> {
     return this.request('/social/posts', {
@@ -1346,8 +1434,22 @@ class ApiClient {
 
   public async updateSocialPost(
     id: string,
-    data: { title?: string; content?: string; status?: string; scheduledDate?: string }
-  ): Promise<{ success: boolean; id: string }> {
+    data: {
+      platform?: string;
+      platforms?: string[];
+      title?: string;
+      content?: string;
+      format?: string;
+      hasMedia?: boolean;
+      attachmentId?: string | null;
+      mediaUrl?: string | null;
+      mediaType?: string | null;
+      clearMedia?: boolean;
+      status?: string;
+      scheduledDate?: string;
+      scheduledTime?: string;
+    }
+  ): Promise<{ success: boolean; id: string; post?: Record<string, unknown> }> {
     return this.request(`/social/posts/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: JSON.stringify(data)
@@ -1356,6 +1458,393 @@ class ApiClient {
 
   public async deleteSocialPost(id: string): Promise<{ success: boolean; id: string }> {
     return this.request(`/social/posts/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  }
+
+  public async getSocialAnalytics(params?: {
+    range?: '7d' | '30d' | '90d' | 'custom' | 'all';
+    startDate?: string;
+    endDate?: string;
+    platform?: string;
+    page?: number;
+    limit?: number;
+  }): Promise<{
+    success: boolean;
+    overview: {
+      totalPosts: number;
+      draftPosts: number;
+      scheduledPosts: number;
+      publishedPosts: number;
+      failedPosts: number;
+      totalAccounts: number;
+      manuallyAddedAccounts: number;
+      oauthConnectedAccounts: number;
+    };
+    byStatus: Record<string, number>;
+    byPlatform: Array<{
+      platform: string;
+      total: number;
+      draft: number;
+      scheduled: number;
+      published: number;
+      failed: number;
+      accountsCount: number;
+      manuallyAddedCount: number;
+      oauthConnectedCount: number;
+    }>;
+    postsOverTime: Array<{ date: string; count: number }>;
+    liveMetricsStatus: { available: boolean; message: string };
+    pagination: { page: number; limit: number; total: number; totalPages: number };
+    posts: Array<{
+      id: string;
+      title: string;
+      content: string;
+      platform: string;
+      platforms: string[];
+      status: string;
+      createdDate: string;
+      scheduledDate: string;
+      scheduledTime: string;
+      views: number | null;
+      likes: number | null;
+      comments: number | null;
+      shares: number | null;
+      engagementRate: number | null;
+      metricsAvailable: boolean;
+    }>;
+  }> {
+    const qs = new URLSearchParams();
+    if (params?.range) qs.set('range', params.range);
+    if (params?.startDate) qs.set('startDate', params.startDate);
+    if (params?.endDate) qs.set('endDate', params.endDate);
+    if (params?.platform) qs.set('platform', params.platform);
+    if (params?.page) qs.set('page', String(params.page));
+    if (params?.limit) qs.set('limit', String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return this.request(`/social/analytics${suffix}`, { method: 'GET' });
+  }
+
+  public async exportSocialAnalyticsCsv(params?: {
+    range?: '7d' | '30d' | '90d' | 'custom' | 'all';
+    startDate?: string;
+    endDate?: string;
+    platform?: string;
+  }): Promise<Blob> {
+    const qs = new URLSearchParams();
+    if (params?.range) qs.set('range', params.range);
+    if (params?.startDate) qs.set('startDate', params.startDate);
+    if (params?.endDate) qs.set('endDate', params.endDate);
+    if (params?.platform) qs.set('platform', params.platform);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    const token = this.getToken();
+    const headers: Record<string, string> = {};
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+    const response = await fetch(`${this.baseUrl}/social/analytics/export${suffix}`, {
+      method: 'GET',
+      headers
+    });
+    if (!response.ok) {
+      throw new ApiError(`Failed to export CSV (${response.status})`, response.status);
+    }
+    return response.blob();
+  }
+
+  // --- Social Media Campaign Endpoints ---
+
+  public async getSocialCampaigns(): Promise<{
+    success: boolean;
+    overview: {
+      totalCampaigns: number;
+      activeCampaigns: number;
+      draftCampaigns: number;
+      pausedCampaigns: number;
+      completedCampaigns: number;
+      totalPostsAssigned: number;
+    };
+    campaigns: Array<{
+      id: string;
+      name: string;
+      description: string;
+      objective: string;
+      targetAudience: string;
+      startDate: string;
+      endDate: string;
+      platforms: string[];
+      status: 'DRAFT' | 'ACTIVE' | 'PAUSED' | 'COMPLETED';
+      postCount: number;
+      draftCount: number;
+      scheduledCount: number;
+      publishedCount: number;
+      failedCount: number;
+    }>;
+  }> {
+    return this.request('/social/campaigns', { method: 'GET' });
+  }
+
+  public async createSocialCampaign(data: {
+    name: string;
+    description?: string;
+    objective: string;
+    targetAudience?: string;
+    startDate: string;
+    endDate: string;
+    platforms: string[];
+    status?: 'DRAFT' | 'ACTIVE' | 'PAUSED' | 'COMPLETED';
+  }): Promise<{ success: boolean; campaign: Record<string, unknown> }> {
+    return this.request('/social/campaigns', { method: 'POST', body: JSON.stringify(data) });
+  }
+
+  public async getSocialCampaignDetail(id: string): Promise<{
+    success: boolean;
+    campaign: {
+      id: string;
+      name: string;
+      description: string;
+      objective: string;
+      targetAudience: string;
+      startDate: string;
+      endDate: string;
+      platforms: string[];
+      status: 'DRAFT' | 'ACTIVE' | 'PAUSED' | 'COMPLETED';
+      postCount: number;
+    };
+    posts: Array<Record<string, unknown>>;
+    liveMetricsStatus: { available: boolean; message: string };
+  }> {
+    return this.request(`/social/campaigns/${encodeURIComponent(id)}`, { method: 'GET' });
+  }
+
+  public async updateSocialCampaign(
+    id: string,
+    data: Partial<{
+      name: string;
+      description: string;
+      objective: string;
+      targetAudience: string;
+      startDate: string;
+      endDate: string;
+      platforms: string[];
+      status: 'DRAFT' | 'ACTIVE' | 'PAUSED' | 'COMPLETED';
+    }>
+  ): Promise<{ success: boolean; campaign: Record<string, unknown> }> {
+    return this.request(`/social/campaigns/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data)
+    });
+  }
+
+  public async deleteSocialCampaign(id: string): Promise<{ success: boolean; id: string }> {
+    return this.request(`/social/campaigns/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  }
+
+  public async assignPostToSocialCampaign(campaignId: string, postId: string): Promise<{ success: boolean; id: string }> {
+    return this.request(`/social/campaigns/${encodeURIComponent(campaignId)}/posts`, {
+      method: 'POST',
+      body: JSON.stringify({ postId })
+    });
+  }
+
+  public async removePostFromSocialCampaign(campaignId: string, postId: string): Promise<{ success: boolean }> {
+    return this.request(`/social/campaigns/${encodeURIComponent(campaignId)}/posts/${encodeURIComponent(postId)}`, {
+      method: 'DELETE'
+    });
+  }
+
+  public async exportSocialCampaignCsv(campaignId: string): Promise<Blob> {
+    const token = this.getToken();
+    const headers: Record<string, string> = {};
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+    const response = await fetch(`${this.baseUrl}/social/campaigns/${encodeURIComponent(campaignId)}/export`, {
+      method: 'GET',
+      headers
+    });
+    if (!response.ok) {
+      throw new ApiError(`Failed to export campaign CSV (${response.status})`, response.status);
+    }
+    return response.blob();
+  }
+
+  public async getSocialTeam(): Promise<{
+    success: boolean;
+    myRole: 'CREATOR' | 'REVIEWER' | 'ADMIN' | 'GUEST';
+    members: Array<{ id: string; name: string; email: string; systemRole: string; teamRole: 'CREATOR' | 'REVIEWER' | 'ADMIN' }>;
+  }> {
+    return this.request('/social/team');
+  }
+
+  public async updateSocialTeamMemberRole(userId: string, teamRole: 'CREATOR' | 'REVIEWER' | 'ADMIN'): Promise<{ success: boolean; member: any }> {
+    return this.request(`/social/team/${encodeURIComponent(userId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ teamRole })
+    });
+  }
+
+  public async getSocialApprovals(status?: string): Promise<{
+    success: boolean;
+    myRole: 'CREATOR' | 'REVIEWER' | 'ADMIN' | 'GUEST';
+    counts: { all: number; DRAFT: number; PENDING_APPROVAL: number; APPROVED: number; REJECTED: number; CHANGES_REQUESTED: number };
+    posts: any[];
+  }> {
+    const query = status && status !== 'ALL' ? `?status=${encodeURIComponent(status)}` : '';
+    return this.request(`/social/approvals${query}`);
+  }
+
+  public async getSocialPostApprovalDetails(postId: string): Promise<{
+    success: boolean;
+    myRole: 'CREATOR' | 'REVIEWER' | 'ADMIN' | 'GUEST';
+    post: any;
+    comments: any[];
+    history: any[];
+  }> {
+    return this.request(`/social/posts/${encodeURIComponent(postId)}/approval`);
+  }
+
+  public async assignSocialPostTeam(postId: string, data: { assignedCreatorId?: string | null; assignedReviewerId?: string | null }): Promise<{ success: boolean; post: any }> {
+    return this.request(`/social/posts/${encodeURIComponent(postId)}/assign`, {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  }
+
+  public async submitSocialPostForApproval(postId: string, data?: { reviewerId?: string | null; comment?: string }): Promise<{ success: boolean; post: any }> {
+    return this.request(`/social/posts/${encodeURIComponent(postId)}/submit-approval`, {
+      method: 'POST',
+      body: JSON.stringify(data || {})
+    });
+  }
+
+  public async reviewSocialPost(postId: string, data: { decision: 'APPROVED' | 'REJECTED' | 'CHANGES_REQUESTED'; comment?: string }): Promise<{ success: boolean; post: any }> {
+    return this.request(`/social/posts/${encodeURIComponent(postId)}/review`, {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  }
+
+  public async addSocialPostComment(postId: string, comment: string): Promise<{ success: boolean; comment: any }> {
+    return this.request(`/social/posts/${encodeURIComponent(postId)}/comments`, {
+      method: 'POST',
+      body: JSON.stringify({ comment })
+    });
+  }
+
+  public async assignSocialCampaignReviewer(campaignId: string, data: { reviewerId?: string | null; applyToPosts?: boolean }): Promise<{ success: boolean; campaignId: string; assignedReviewerId: string | null }> {
+    return this.request(`/social/campaigns/${encodeURIComponent(campaignId)}/assign-reviewer`, {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  }
+
+  public async getSocialNotifications(): Promise<{ success: boolean; unreadCount: number; notifications: any[] }> {
+    return this.request('/social/notifications');
+  }
+
+  public async markSocialNotificationRead(notificationId: string): Promise<{ success: boolean; id: string }> {
+    return this.request(`/social/notifications/${encodeURIComponent(notificationId)}/read`, {
+      method: 'PATCH'
+    });
+  }
+
+  public async markAllSocialNotificationsRead(): Promise<{ success: boolean }> {
+    return this.request('/social/notifications/read-all', {
+      method: 'POST'
+    });
+  }
+
+  public async getSocialAutomationSettings(): Promise<{
+    success: boolean;
+    settings: {
+      timezone: string;
+      reminder24hEnabled: boolean;
+      reminder1hEnabled: boolean;
+      reminderDueEnabled: boolean;
+      reminderOverdueEnabled: boolean;
+    };
+  }> {
+    return this.request('/social/settings/automation');
+  }
+
+  public async updateSocialAutomationSettings(data: {
+    timezone: string;
+    reminder24hEnabled: boolean;
+    reminder1hEnabled: boolean;
+    reminderDueEnabled: boolean;
+    reminderOverdueEnabled: boolean;
+  }): Promise<{ success: boolean; settings: any }> {
+    return this.request('/social/settings/automation', {
+      method: 'PUT',
+      body: JSON.stringify(data)
+    });
+  }
+
+  public async getSocialAutomationOverview(params?: {
+    platform?: string;
+    campaignId?: string;
+    status?: string;
+    date?: string;
+  }): Promise<{
+    success: boolean;
+    timezone: string;
+    todayInUserTz: string;
+    upcoming: any[];
+    dueToday: any[];
+    overdue: any[];
+    pendingApproval: any[];
+    reminderHistory: any[];
+    schedulerStatus: { last_run_at: string; last_result_json: string } | null;
+  }> {
+    const qs = new URLSearchParams();
+    if (params?.platform && params.platform !== 'ALL') qs.set('platform', params.platform);
+    if (params?.campaignId && params.campaignId !== 'ALL') qs.set('campaignId', params.campaignId);
+    if (params?.status && params.status !== 'ALL') qs.set('status', params.status);
+    if (params?.date) qs.set('date', params.date);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return this.request(`/social/automation/overview${suffix}`);
+  }
+
+  public async rescheduleSocialPost(postId: string, data: { scheduledDate: string; scheduledTime?: string; timezone?: string }): Promise<{ success: boolean; post: any }> {
+    return this.request(`/social/posts/${encodeURIComponent(postId)}/reschedule`, {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  }
+
+  public async cancelSocialPost(postId: string): Promise<{ success: boolean; post: any }> {
+    return this.request(`/social/posts/${encodeURIComponent(postId)}/cancel`, {
+      method: 'POST'
+    });
+  }
+
+  public async runSocialAutomationCheck(nowUtc?: string): Promise<{ success: boolean; result: any }> {
+    return this.request('/social/automation/run-check', {
+      method: 'POST',
+      body: JSON.stringify(nowUtc ? { nowUtc } : {})
+    });
+  }
+
+  public async generateSocialAiContent(data: {
+    mode: 'captions' | 'hashtags' | 'full_post';
+    topic: string;
+    description?: string;
+    targetAudience?: string;
+    platform?: string;
+    tone?: 'professional' | 'friendly' | 'creative' | 'promotional';
+    length?: 'short' | 'medium' | 'long';
+    objective?: string;
+  }): Promise<{
+    success: boolean;
+    provider: string;
+    mode: string;
+    platform: string;
+    platformMaxChars: number;
+    title: string;
+    caption: string;
+    captions: string[];
+    hashtags: string[];
+    callToAction: string;
+  }> {
+    return this.request('/social/ai/generate', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
   }
 
   // --- Zunme Store Endpoints ---
