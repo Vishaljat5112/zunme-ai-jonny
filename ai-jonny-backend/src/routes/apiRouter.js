@@ -16,6 +16,8 @@ import { AdminController } from '../controllers/adminController.js';
 import { NotificationController } from '../controllers/notificationController.js';
 import { SettingsController } from '../controllers/settingsController.js';
 import { LibraryController } from '../controllers/libraryController.js';
+import { BrandController } from '../controllers/brandController.js';
+import { DesignController } from '../controllers/designController.js';
 import { PlanController } from '../controllers/planController.js';
 import { UsageController } from '../controllers/usageController.js';
 import { WarehouseController } from '../controllers/warehouseController.js';
@@ -148,6 +150,29 @@ apiRouter.post('/seo/crawl', requireAuth, SeoCrawlerController.crawlUrl);
 // ComfyUI & Stable Diffusion 1.5 Image Generation
 apiRouter.post('/images/generate', requireAuth, ImageController.generateImage);
 apiRouter.get('/images/file/:filename', requireAuth, ImageController.serveFile);
+
+// Brand Identity & Brand Kit Studio (MP-03, Strictly Authenticated & User-Owned)
+apiRouter.get('/brands', requireAuth, BrandController.listBrands);
+apiRouter.post('/brands', requireAuth, BrandController.createBrand);
+apiRouter.get('/brands/assets', requireAuth, BrandController.listAssets);
+apiRouter.post('/brands/assets', requireAuth, upload.single('file'), BrandController.createAsset);
+apiRouter.delete('/brands/assets/:assetId', requireAuth, BrandController.deleteAsset);
+apiRouter.post('/brands/ai/suggestions', requireAuth, BrandController.generateAiSuggestions);
+apiRouter.get('/brands/:id', requireAuth, BrandController.getBrand);
+apiRouter.patch('/brands/:id', requireAuth, BrandController.updateBrand);
+apiRouter.delete('/brands/:id', requireAuth, BrandController.deleteBrand);
+
+// Creative Design Studio & Advertising Creatives (MP-04, Strictly Authenticated)
+apiRouter.get('/designs', requireAuth, DesignController.listDesigns);
+apiRouter.post('/designs', requireAuth, DesignController.createDesign);
+apiRouter.get('/designs/assets', requireAuth, DesignController.listAssets);
+apiRouter.post('/designs/assets', requireAuth, upload.single('file'), DesignController.uploadAsset);
+apiRouter.delete('/designs/assets/:assetId', requireAuth, DesignController.deleteAsset);
+apiRouter.post('/designs/ai/copy', requireAuth, DesignController.generateAiCopy);
+apiRouter.get('/designs/:id', requireAuth, DesignController.getDesign);
+apiRouter.patch('/designs/:id', requireAuth, DesignController.updateDesign);
+apiRouter.post('/designs/:id/duplicate', requireAuth, DesignController.duplicateDesign);
+apiRouter.delete('/designs/:id', requireAuth, DesignController.deleteDesign);
 
 // Self-Hosted Video Generation, Upload & Range Streaming (MP-03)
 apiRouter.use('/videos', videoRoutes);

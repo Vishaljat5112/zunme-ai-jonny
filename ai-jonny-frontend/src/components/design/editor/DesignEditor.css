@@ -1,0 +1,277 @@
+/* ==========================================================================
+   ZUNME AI — Interactive Creative Design Editor Styles (MP-04 + MP-05)
+   ========================================================================== */
+
+.design-editor-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  min-height: calc(100vh - 96px);
+  padding: 16px 20px;
+  box-sizing: border-box;
+  overflow-x: hidden;
+}
+
+.design-editor-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  background: #FFFFFF;
+  border: 1px solid #E8ECF5;
+  border-radius: 14px;
+  padding: 10px 16px;
+  box-shadow: 0 2px 10px rgba(30, 20, 60, 0.04);
+}
+
+.design-editor-mobile-switcher {
+  display: none;
+  gap: 6px;
+  background: #FFFFFF;
+  border: 1px solid #E8ECF5;
+  border-radius: 12px;
+  padding: 6px;
+}
+
+.design-editor-workspace {
+  display: grid;
+  grid-template-columns: 310px 1fr 310px;
+  gap: 14px;
+  flex: 1;
+  min-height: 620px;
+  align-items: stretch;
+}
+
+.design-editor-sidebar {
+  width: 100%;
+  background: #FFFFFF;
+  border: 1px solid #E8ECF5;
+  border-radius: 16px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: 0 4px 18px -4px rgba(30, 20, 60, 0.04);
+}
+
+.design-editor-rail-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  padding: 8px;
+  border-bottom: 1px solid #E8ECF5;
+  background: #FAFBFD;
+}
+
+.design-editor-rail-tab {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 7px 4px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #64748B;
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.design-editor-rail-tab:hover {
+  background: #F1F5F9;
+  color: #111625;
+}
+
+.design-editor-rail-tab.active {
+  background: #6E56CF;
+  color: #FFFFFF;
+}
+
+.design-editor-rail-body {
+  padding: 14px;
+  overflow-y: auto;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* Central Interactive Canvas Viewport */
+.design-canvas-viewport {
+  background: #EEF1F8;
+  border: 1px solid #DCE1EE;
+  border-radius: 16px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  position: relative;
+  min-width: 0;
+}
+
+.design-canvas-toolbar {
+  background: rgba(255, 255, 255, 0.94);
+  border-bottom: 1px solid #E2E8F0;
+  padding: 8px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.design-canvas-scroll {
+  flex: 1;
+  overflow: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 36px;
+  position: relative;
+}
+
+.design-artboard-frame {
+  position: relative;
+  box-shadow: 0 20px 50px -12px rgba(15, 23, 42, 0.24);
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  user-select: none;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.design-artboard-checkerboard {
+  background-image:
+    linear-gradient(45deg, #E2E8F0 25%, transparent 25%),
+    linear-gradient(-45deg, #E2E8F0 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #E2E8F0 75%),
+    linear-gradient(-45deg, transparent 75%, #E2E8F0 75%);
+  background-size: 20px 20px;
+  background-position: 0 0, 0 10px, 10px -10px, -10px 0;
+  background-color: #FFFFFF;
+}
+
+.design-artboard-grid-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 80;
+  background-size: 5% 5%;
+  background-image:
+    linear-gradient(to right, rgba(110, 86, 207, 0.14) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(110, 86, 207, 0.14) 1px, transparent 1px);
+}
+
+.design-snap-guide-v {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: #EC4899;
+  pointer-events: none;
+  z-index: 90;
+}
+
+.design-snap-guide-h {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: #EC4899;
+  pointer-events: none;
+  z-index: 90;
+}
+
+.design-element-wrapper {
+  position: absolute;
+  box-sizing: border-box;
+  cursor: move;
+}
+
+.design-element-wrapper.selected {
+  outline: 2.5px solid #6E56CF;
+  outline-offset: 2px;
+}
+
+.design-resize-handle {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: #FFFFFF;
+  border: 2.5px solid #6E56CF;
+  z-index: 95;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.25);
+}
+
+.design-rotate-handle {
+  position: absolute;
+  top: -34px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: #6E56CF;
+  color: #FFFFFF;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: grab;
+  z-index: 96;
+  box-shadow: 0 3px 10px rgba(110, 86, 207, 0.4);
+}
+
+/* Layer List */
+.design-layer-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid #E8ECF5;
+  background: #FAFBFD;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.design-layer-item.selected {
+  border-color: #6E56CF;
+  background: #F5F3FF;
+}
+
+@media (max-width: 1200px) {
+  .design-editor-workspace {
+    grid-template-columns: 270px 1fr;
+  }
+  .design-editor-right-panel {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 860px) {
+  .design-editor-shell {
+    padding: 10px;
+  }
+
+  .design-editor-mobile-switcher {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+  }
+
+  .design-editor-workspace {
+    grid-template-columns: 1fr;
+    min-height: 480px;
+  }
+
+  .design-editor-panel-hidden-mobile {
+    display: none !important;
+  }
+
+  .design-canvas-scroll {
+    padding: 16px;
+  }
+}

@@ -5,6 +5,18 @@
  */
 
 import { Conversation, ChatMessage, SavedLibraryItem } from '../types';
+import type {
+  BrandAssetCategory,
+  BrandAssetRecord,
+  BrandIdentityRecord,
+  BrandWizardDraft
+} from '../types/brandTypes';
+import type {
+  DesignAiCopySuggestions,
+  DesignAssetLibraryItem,
+  DesignProjectRecord,
+  EditableDesignDocument
+} from '../types/designTypes';
 
 export const AUTH_TOKEN_KEY = 'zunme_auth_token';
 
@@ -2319,6 +2331,212 @@ class ApiClient {
       throw new ApiError(errMsg, response.status);
     }
     return response.blob();
+  }
+
+  // --- Brand Identity & Brand Assets Studio (MP-03) ---
+
+  public async listBrands(): Promise<{ success: boolean; brands: BrandIdentityRecord[]; count: number }> {
+    return this.request('/brands', { method: 'GET' });
+  }
+
+  public async getBrand(brandId: string): Promise<{
+    success: boolean;
+    brand: BrandIdentityRecord;
+    assets: BrandAssetRecord[];
+  }> {
+    return this.request(`/brands/${encodeURIComponent(brandId)}`, { method: 'GET' });
+  }
+
+  public async createBrand(payload: Partial<BrandWizardDraft>): Promise<{
+    success: boolean;
+    brand: BrandIdentityRecord;
+  }> {
+    return this.request('/brands', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  }
+
+  public async updateBrand(brandId: string, payload: Partial<BrandWizardDraft>): Promise<{
+    success: boolean;
+    brand: BrandIdentityRecord;
+  }> {
+    return this.request(`/brands/${encodeURIComponent(brandId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload)
+    });
+  }
+
+  public async deleteBrand(brandId: string): Promise<{ success: boolean; id: string }> {
+    return this.request(`/brands/${encodeURIComponent(brandId)}`, {
+      method: 'DELETE'
+    });
+  }
+
+  public async listBrandAssets(params?: {
+    brandId?: string;
+    category?: BrandAssetCategory | 'all';
+  }): Promise<{ success: boolean; assets: BrandAssetRecord[]; count: number }> {
+    const qs = new URLSearchParams();
+    if (params?.brandId) qs.set('brandId', params.brandId);
+    if (params?.category && params.category !== 'all') qs.set('category', params.category);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return this.request(`/brands/assets${suffix}`, { method: 'GET' });
+  }
+
+  public async uploadBrandAssetFile(params: {
+    file: File;
+    title?: string;
+    category: BrandAssetCategory;
+    brandId?: string | null;
+  }): Promise<{ success: boolean; asset: BrandAssetRecord }> {
+    const formData = new FormData();
+    formData.append('file', params.file);
+    formData.append('category', params.category);
+    if (params.title?.trim()) formData.append('title', params.title.trim());
+    if (params.brandId) formData.append('brandId', params.brandId);
+    return this.request('/brands/assets', {
+      method: 'POST',
+      body: formData
+    });
+  }
+
+  public async createBrandAssetSpec(params: {
+    title: string;
+    category: BrandAssetCategory;
+    brandId?: string | null;
+    assetUrl?: string;
+    spec?: Record<string, unknown>;
+  }): Promise<{ success: boolean; asset: BrandAssetRecord }> {
+    return this.request('/brands/assets', {
+      method: 'POST',
+      body: JSON.stringify(params)
+    });
+  }
+
+  public async deleteBrandAsset(assetId: string): Promise<{ success: boolean; id: string }> {
+    return this.request(`/brands/assets/${encodeURIComponent(assetId)}`, {
+      method: 'DELETE'
+    });
+  }
+
+  public async generateBrandAiSuggestions(params: {
+    brandName: string;
+    industry?: string;
+    targetAudience?: string;
+    archetype?: string;
+    mode?: 'positioning' | 'guidelines';
+  }): Promise<{ success: boolean; content: string; provider: string }> {
+    return this.request('/brands/ai/suggestions', {
+      method: 'POST',
+      body: JSON.stringify(params)
+    });
+  }
+
+  // --- Creative Design Studio & Advertising Creatives (MP-04) ---
+
+  public async listDesigns(params?: {
+    category?: string;
+    search?: string;
+  }): Promise<{ success: boolean; designs: DesignProjectRecord[]; count: number }> {
+    const qs = new URLSearchParams();
+    if (params?.category && params.category !== 'all') qs.set('category', params.category);
+    if (params?.search?.trim()) qs.set('search', params.search.trim());
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return this.request(`/designs${suffix}`, { method: 'GET' });
+  }
+
+  public async getDesign(designId: string): Promise<{ success: boolean; design: DesignProjectRecord }> {
+    return this.request(`/designs/${encodeURIComponent(designId)}`, { method: 'GET' });
+  }
+
+  public async createDesign(payload: {
+    title: string;
+    category?: string;
+    templateId?: string | null;
+    templateName?: string;
+    brandId?: string | null;
+    brandName?: string | null;
+    width: number;
+    height: number;
+    aspectLabel?: string;
+    thumbnailUrl?: string;
+    document: EditableDesignDocument;
+    tags?: string[];
+  }): Promise<{ success: boolean; design: DesignProjectRecord }> {
+    return this.request('/designs', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  }
+
+  public async updateDesign(
+    designId: string,
+    payload: {
+      title?: string;
+      category?: string;
+      brandId?: string | null;
+      width?: number;
+      height?: number;
+      aspectLabel?: string;
+      thumbnailUrl?: string;
+      document?: EditableDesignDocument;
+      expectedUpdatedAt?: string;
+      forceOverwrite?: boolean;
+      tags?: string[];
+    }
+  ): Promise<{ success: boolean; design: DesignProjectRecord }> {
+    return this.request(`/designs/${encodeURIComponent(designId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload)
+    });
+  }
+
+  public async duplicateDesign(designId: string): Promise<{ success: boolean; design: DesignProjectRecord }> {
+    return this.request(`/designs/${encodeURIComponent(designId)}/duplicate`, {
+      method: 'POST'
+    });
+  }
+
+  public async deleteDesign(designId: string): Promise<{ success: boolean; id: string }> {
+    return this.request(`/designs/${encodeURIComponent(designId)}`, {
+      method: 'DELETE'
+    });
+  }
+
+  public async listDesignAssets(): Promise<{ success: boolean; assets: DesignAssetLibraryItem[]; count: number }> {
+    return this.request('/designs/assets', { method: 'GET' });
+  }
+
+  public async uploadDesignAsset(file: File, title?: string): Promise<{ success: boolean; asset: DesignAssetLibraryItem }> {
+    const formData = new FormData();
+    formData.append('file', file);
+    if (title?.trim()) formData.append('title', title.trim());
+    return this.request('/designs/assets', {
+      method: 'POST',
+      body: formData
+    });
+  }
+
+  public async deleteDesignAsset(assetId: string, force = false): Promise<{ success: boolean; id: string }> {
+    const q = force ? '?force=true' : '';
+    return this.request(`/designs/assets/${encodeURIComponent(assetId)}${q}`, {
+      method: 'DELETE'
+    });
+  }
+
+  public async generateDesignAiCopy(params: {
+    topic?: string;
+    existingText?: string;
+    mode?: 'campaign_pack' | 'rewrite';
+    category?: string;
+    brandName?: string;
+    tone?: string;
+  }): Promise<{ success: boolean; provider: string; suggestions: DesignAiCopySuggestions }> {
+    return this.request('/designs/ai/copy', {
+      method: 'POST',
+      body: JSON.stringify(params)
+    });
   }
 }
 

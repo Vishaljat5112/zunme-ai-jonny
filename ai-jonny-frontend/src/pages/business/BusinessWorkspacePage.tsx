@@ -50,7 +50,8 @@ import {
   FolderKanban,
   Send,
   StopCircle,
-  Bot
+  Bot,
+  Palette
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { BusinessProject, CalendarEvent } from '../../types';
@@ -741,11 +742,18 @@ export const BusinessWorkspacePage: React.FC = () => {
     };
 
     if (activeBrandId) {
+      const existingItem = savedBrands.find((b) => b.id === activeBrandId);
+      const existingMeta = (
+        existingItem?.sourceMetadata && !Array.isArray(existingItem.sourceMetadata)
+          ? existingItem.sourceMetadata
+          : {}
+      ) as Record<string, unknown>;
+
       const ok = await updateLibraryItem(activeBrandId, {
         title: brandPayload.brandName,
         content: brandPayload.missionStatement || brandPayload.tagline || brandPayload.brandName,
         previewText: brandPayload.tagline || brandPayload.voiceTone,
-        sourceMetadata: brandPayload,
+        sourceMetadata: { ...existingMeta, ...brandPayload },
         tags: ['brand', brandPayload.brandName]
       });
       if (ok) {
@@ -1283,6 +1291,9 @@ export const BusinessWorkspacePage: React.FC = () => {
           <div className="panel-header" style={{ flexWrap: 'wrap', gap: '10px' }}>
             <div className="panel-title">Brand Voice &amp; Multi-Brand Management</div>
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              <button type="button" className="btn btn-outline btn-sm" onClick={() => navigate('/user/design/branding')}>
+                <Palette size={13} /> Open Brand Identity Studio
+              </button>
               <button type="button" className="btn btn-outline btn-sm" onClick={handleNewBrand}>
                 <Plus size={13} /> New Brand
               </button>

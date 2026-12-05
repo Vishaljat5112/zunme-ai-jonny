@@ -53,6 +53,10 @@ import { AdOnboardingWizard } from './pages/ads/AdOnboardingWizard';
 import { AdFormatBuildersPage } from './pages/ads/AdFormatBuildersPage';
 import { MVPPlatformsWorkspacePage } from './pages/mvp/MVPPlatformsWorkspacePage';
 import { DocumentEditorPage } from './pages/studio/DocumentEditorPage';
+import { DesignStudioHubPage } from './pages/design/DesignStudioHubPage';
+import { DesignEditorPage } from './pages/design/DesignEditorPage';
+import { BrandIdentityPage } from './pages/design/BrandIdentityPage';
+import { AdvertisingCreativesPage } from './pages/design/AdvertisingCreativesPage';
 
 // EgoLytics BFOV Charts Feature Suite (Phase 1)
 import { ChartsOverviewPage } from './pages/charts/ChartsOverviewPage';
@@ -163,6 +167,48 @@ export const App: React.FC = () => {
             <Route path="charts/ai-generator" element={<ChartsAiGeneratorPage />} />
             <Route path="charts/templates" element={<ChartsTemplatesPage />} />
             <Route path="charts/my-charts" element={<ChartsMyChartsPage />} />
+
+            {/* Creative Design Studio (MP-02) */}
+            <Route
+              path="design"
+              element={
+                <ProtectedRoute>
+                  <DesignStudioHubPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="design/editor"
+              element={
+                <ProtectedRoute>
+                  <DesignEditorPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="design/editor/:designId"
+              element={
+                <ProtectedRoute>
+                  <DesignEditorPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="design/advertising"
+              element={
+                <ProtectedRoute>
+                  <AdvertisingCreativesPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="design/branding"
+              element={
+                <ProtectedRoute>
+                  <BrandIdentityPage />
+                </ProtectedRoute>
+              }
+            />
           </Route>
 
           {/* Backward Compatibility: Redirect /app/* to /user/* */}
@@ -180,6 +226,9 @@ export const App: React.FC = () => {
           <Route path="/app/coding" element={<Navigate to="/user/coding" replace />} />
           <Route path="/app/animation" element={<Navigate to="/user/animation" replace />} />
           <Route path="/app/multimodal" element={<Navigate to="/user/multimodal" replace />} />
+          <Route path="/app/design" element={<Navigate to="/user/design" replace />} />
+          <Route path="/app/branding" element={<Navigate to="/user/design/branding" replace />} />
+          <Route path="/app/design/advertising" element={<Navigate to="/user/design/advertising" replace />} />
           <Route path="/app/history" element={<Navigate to="/user/history" replace />} />
           <Route path="/app/usage" element={<Navigate to="/user/usage" replace />} />
           <Route path="/app/settings" element={<Navigate to="/user/settings" replace />} />
@@ -196,6 +245,9 @@ export const App: React.FC = () => {
           <Route path="/coding" element={<Navigate to="/user/coding" replace />} />
           <Route path="/animation" element={<Navigate to="/user/animation" replace />} />
           <Route path="/multimodal" element={<Navigate to="/user/multimodal" replace />} />
+          <Route path="/design" element={<Navigate to="/user/design" replace />} />
+          <Route path="/branding" element={<Navigate to="/user/design/branding" replace />} />
+          <Route path="/design/advertising" element={<Navigate to="/user/design/advertising" replace />} />
 
           {/* Specialist Workspaces (Under AppShell) */}
           <Route path="/warehouse" element={<AppShell />}>

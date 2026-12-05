@@ -1,0 +1,162 @@
+/* ==========================================================================
+   ZUNME AI — Branding & Brand Identity Studio Styles (MP-03)
+   Consistent light porcelain cards & #6E56CF accent palette
+   ========================================================================== */
+
+.branding-archetypes-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.branding-archetype-card {
+  background: #FFFFFF;
+  border: 1px solid #E2E8F0;
+  border-radius: 14px;
+  padding: 14px;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: all 0.18s ease;
+}
+
+.branding-archetype-card:hover {
+  border-color: rgba(110, 86, 207, 0.45);
+  transform: translateY(-2px);
+  box-shadow: 0 8px 18px -6px rgba(30, 20, 60, 0.08);
+}
+
+.branding-archetype-card.selected {
+  border-color: #6E56CF;
+  background: #F5F3FF;
+  box-shadow: 0 0 0 2px rgba(110, 86, 207, 0.16);
+}
+
+.branding-wizard-steps {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+  margin-bottom: 18px;
+}
+
+.branding-wizard-step-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid #E2E8F0;
+  background: #FAFBFD;
+  color: #475569;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+
+.branding-wizard-step-btn.active {
+  background: #6E56CF;
+  border-color: #6E56CF;
+  color: #FFFFFF;
+}
+
+.branding-wizard-step-btn.completed {
+  border-color: #A7F3D0;
+  background: #ECFDF5;
+  color: #065F46;
+}
+
+.branding-split-layout {
+  display: grid;
+  grid-template-columns: 1.05fr 1fr;
+  gap: 20px;
+}
+
+.branding-logo-stage {
+  border-radius: 16px;
+  border: 1px solid #E2E8F0;
+  min-height: 280px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 28px;
+  position: relative;
+  overflow: hidden;
+  transition: background 0.2s ease;
+}
+
+.branding-variants-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+}
+
+.branding-swatch-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.branding-swatch-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid #E2E8F0;
+  background: #FAFBFD;
+}
+
+.branding-kits-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 16px;
+}
+
+.branding-kit-card {
+  background: #FFFFFF;
+  border: 1px solid #E8ECF5;
+  border-radius: 16px;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-shadow: 0 4px 18px -4px rgba(30, 20, 60, 0.04);
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.branding-kit-card.active {
+  border-color: #6E56CF;
+  box-shadow: 0 0 0 2px rgba(110, 86, 207, 0.15);
+}
+
+.branding-guidelines-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 16px;
+}
+
+.branding-asset-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 14px;
+}
+
+@media (max-width: 900px) {
+  .branding-split-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .branding-wizard-steps {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (max-width: 520px) {
+  .branding-wizard-steps {
+    grid-template-columns: 1fr;
+  }
+}

@@ -45,7 +45,8 @@ import {
   Globe,
   FileSpreadsheet,
   FileText,
-  Code
+  Code,
+  Palette
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { NotificationBell } from '../common/NotificationBell';
@@ -800,6 +801,33 @@ export const AppShell: React.FC = () => {
               >
                 <PenTool size={17} />
                 <span>AI Content Builders</span>
+              </NavLink>
+
+              <NavLink
+                to="/user/design"
+                className={() => `sidebar-nav-item ${location.pathname === '/user/design' || location.pathname.startsWith('/user/design/editor') || location.pathname === '/app/design' || location.pathname === '/design' ? 'active' : ''}`}
+                onClick={() => setMobileMenuOpen(false)}
+              >
+                <Palette size={17} />
+                <span>Creative Design Studio</span>
+              </NavLink>
+
+              <NavLink
+                to="/user/design/advertising"
+                className={() => `sidebar-nav-item ${location.pathname.startsWith('/user/design/advertising') || location.pathname === '/design/advertising' ? 'active' : ''}`}
+                onClick={() => setMobileMenuOpen(false)}
+              >
+                <Megaphone size={17} />
+                <span>Advertising Creatives</span>
+              </NavLink>
+
+              <NavLink
+                to="/user/design/branding"
+                className={() => `sidebar-nav-item ${location.pathname.startsWith('/user/design/branding') || location.pathname === '/branding' || location.pathname === '/app/branding' ? 'active' : ''}`}
+                onClick={() => setMobileMenuOpen(false)}
+              >
+                <Sparkles size={17} />
+                <span>Brand Identity Studio</span>
               </NavLink>
 
               <NavLink
