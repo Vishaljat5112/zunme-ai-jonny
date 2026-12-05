@@ -3,6 +3,7 @@ import { enqueueAiJob, getAiQueueMetrics, closeAiQueue } from './aiQueue.js';
 import { initAiWorker, closeAiWorker } from './aiWorker.js';
 import { enqueueImageJob, getImageQueueMetrics, closeImageQueue } from './imageQueue.js';
 import { initImageWorker, closeImageWorker } from './imageWorker.js';
+import { initVideoExportWorker, closeVideoExportQueue } from '../video/videoExportQueue.js';
 import { AiStreamBridge } from './aiStreamBridge.js';
 import { concurrencyQueue } from './concurrencyQueue.js';
 import { config } from '../../config/index.js';
@@ -23,6 +24,7 @@ export function initializeQueueServices() {
       getSharedRedisClient(); // Kick-off initial connection
       initAiWorker();
       initImageWorker();
+      initVideoExportWorker();
     } catch (err) {
       console.warn('[Queue Initialization] Redis unavailable, fallback mode active:', err.message);
     }
@@ -41,6 +43,7 @@ export async function closeAllQueueServices() {
     closeAiQueue(),
     closeImageWorker(),
     closeImageQueue(),
+    closeVideoExportQueue(),
     AiStreamBridge.close(),
     closeRedisConnections()
   ]);

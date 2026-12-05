@@ -77,8 +77,21 @@ export class AttachmentController {
         return res.status(404).json({ success: false, error: 'File not found on server' });
       }
 
+      const mimeLower = String(attachment.mime_type || '').toLowerCase();
+      const origExt = path.extname(String(attachment.original_name || '')).toLowerCase();
+      const isUntrustedActiveDoc =
+        mimeLower.includes('svg') ||
+        mimeLower.includes('html') ||
+        mimeLower.includes('xml') ||
+        ['.svg', '.html', '.htm', '.xhtml', '.xml'].includes(origExt);
+
       res.setHeader('Content-Type', attachment.mime_type);
-      res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(attachment.original_name)}"`);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'none'; style-src 'none'; sandbox");
+      res.setHeader(
+        'Content-Disposition',
+        `${isUntrustedActiveDoc ? 'attachment' : 'inline'}; filename="${encodeURIComponent(attachment.original_name)}"`
+      );
       const fileStream = fs.createReadStream(attachment.storage_path);
       fileStream.pipe(res);
     } catch (err) {

@@ -10,6 +10,7 @@ import { FeedbackController } from '../controllers/feedbackController.js';
 import { GatewayController } from '../controllers/gatewayController.js';
 import { VisionController } from '../controllers/visionController.js';
 import { ImageController } from '../controllers/imageController.js';
+import { videoRoutes } from './videoRoutes.js';
 import { AuthController } from '../controllers/authController.js';
 import { AdminController } from '../controllers/adminController.js';
 import { NotificationController } from '../controllers/notificationController.js';
@@ -147,6 +148,9 @@ apiRouter.post('/seo/crawl', requireAuth, SeoCrawlerController.crawlUrl);
 // ComfyUI & Stable Diffusion 1.5 Image Generation
 apiRouter.post('/images/generate', requireAuth, ImageController.generateImage);
 apiRouter.get('/images/file/:filename', requireAuth, ImageController.serveFile);
+
+// Self-Hosted Video Generation, Upload & Range Streaming (MP-03)
+apiRouter.use('/videos', videoRoutes);
 
 // Team Training & Knowledge Management Platform (Step 9)
 apiRouter.get('/knowledge/softwares', requireAuth, KnowledgeController.listSoftwares);

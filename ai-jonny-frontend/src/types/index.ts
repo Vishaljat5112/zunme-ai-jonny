@@ -88,18 +88,19 @@ export interface GeneratedContent {
   createdAt: string;
 }
 
-export type LibraryCategory = 'ALL' | 'TEXT' | 'MARKETING' | 'RESEARCH' | 'OFFICE' | 'CHART' | string;
+export type LibraryCategory = 'ALL' | 'TEXT' | 'MARKETING' | 'RESEARCH' | 'OFFICE' | 'CHART' | 'VIDEO' | string;
 
 export interface SavedLibraryItem {
   id: string;
   title: string;
-  contentType: 'TEXT' | 'MARKETING' | 'RESEARCH' | 'OFFICE' | 'CHART' | string;
+  contentType: 'TEXT' | 'MARKETING' | 'RESEARCH' | 'OFFICE' | 'CHART' | 'VIDEO' | string;
   content: string;
   previewText: string;
   folderId?: string | null;
   sourceMetadata?: SearchSource[] | Record<string, unknown>;
   tags?: string[];
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface ToastMessage {
@@ -219,5 +220,129 @@ export interface PlatformIntegration {
   connectedAt?: string;
   latency?: string;
   description: string;
+}
+
+export interface VideoModelStatus {
+  key: string;
+  name: string;
+  task: 't2v' | 'i2v';
+  model_id: string;
+  license: string;
+  min_vram_gb: number;
+  status: 'ready' | 'loaded' | 'unavailable' | 'unconfigured';
+  loaded_in_vram: boolean;
+  reason?: string | null;
+}
+
+export interface VideoHealthResponse {
+  success: boolean;
+  engineReachable: boolean;
+  error?: string;
+  engine: {
+    status: 'healthy' | 'degraded';
+    gpu_available: boolean;
+    redis_connected: boolean;
+    worker_running: boolean;
+    ffmpeg_available: boolean;
+    ffprobe_available: boolean;
+    storage_provider: string;
+    storage_ready: boolean;
+    details?: Record<string, unknown>;
+  } | null;
+  gpu: {
+    cuda_available: boolean;
+    torch_installed: boolean;
+    device_count: number;
+    devices: Array<{ index: number; name: string; total_vram_mb: number; free_vram_mb?: number | null }>;
+    reason?: string | null;
+  } | null;
+  models: VideoModelStatus[];
+  exportInfrastructure?: {
+    ffmpegAvailable: boolean;
+    redisConnected: boolean;
+    storageProvider: string;
+    schemaReady?: boolean;
+  };
+  upload: {
+    maxVideoUploadMb: number;
+    maxSourceImageMb: number;
+    ffprobeAvailable: boolean;
+  };
+}
+
+export interface VideoAsset {
+  id: string;
+  projectId?: string | null;
+  assetRole?: 'source_image' | 'uploaded_video' | 'generated_video' | 'exported_video' | 'thumbnail';
+  title: string;
+  kind: 'uploaded' | 'generated' | 'exported';
+  mimeType: string;
+  sizeBytes: number;
+  width: number | null;
+  height: number | null;
+  fps: number | null;
+  durationSeconds: number | null;
+  codec: string | null;
+  model: string | null;
+  prompt: string | null;
+  jobId: string | null;
+  createdAt: string;
+  streamUrl: string;
+}
+
+export interface VideoJobStatus {
+  jobId: string;
+  jobType: 't2v' | 'i2v';
+  model: string;
+  status: 'queued' | 'processing' | 'completed' | 'failed' | 'cancelled';
+  progress: number;
+  statusMessage?: string | null;
+  error?: string | null;
+  createdAt: string;
+  updatedAt?: string;
+  completedAt?: string | null;
+}
+
+export interface VideoEditConfig {
+  trimStartSec: number;
+  trimEndSec: number | null;
+  resolution: '480p' | '720p' | '1080p';
+  aspectRatio: '16:9' | '9:16' | '1:1';
+  fps: 16 | 24 | 30;
+}
+
+export interface VideoProject {
+  id: string;
+  title: string;
+  description: string;
+  status: 'DRAFT' | 'ACTIVE' | 'PROCESSING' | 'READY' | 'FAILED' | 'ARCHIVED';
+  activeAssetId: string | null;
+  editConfig: VideoEditConfig;
+  assetCount: number;
+  exportCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface VideoExportJob {
+  id: string;
+  projectId: string;
+  sourceAssetId: string | null;
+  outputAssetId: string | null;
+  trimStartSec: number;
+  trimEndSec: number | null;
+  resolution: '480p' | '720p' | '1080p';
+  aspectRatio: '16:9' | '9:16' | '1:1';
+  fps: 16 | 24 | 30;
+  outputFormat: string;
+  status: 'pending' | 'processing' | 'completed' | 'failed' | 'cancelled';
+  progress: number;
+  errorMessage?: string | null;
+  downloadCount: number;
+  createdAt: string;
+  updatedAt: string;
+  completedAt?: string | null;
+  downloadUrl: string | null;
+  outputStreamUrl: string | null;
 }
 

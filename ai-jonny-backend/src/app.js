@@ -32,9 +32,10 @@ export function createApp() {
         'x-correlation-id',
         'Accept',
         'Origin',
-        'X-Requested-With'
+        'X-Requested-With',
+        'Range'
       ],
-      exposedHeaders: ['Content-Type', 'Authorization', 'X-Accel-Buffering'],
+      exposedHeaders: ['Content-Type', 'Authorization', 'X-Accel-Buffering', 'Content-Range', 'Accept-Ranges', 'Content-Length', 'Content-Disposition'],
       credentials: true
     })
   );

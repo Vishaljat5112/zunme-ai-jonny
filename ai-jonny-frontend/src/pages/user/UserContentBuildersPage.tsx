@@ -50,7 +50,7 @@ import {
 import '../../styles/dashboard.css';
 import { ImageStudio } from '../../components/studio/ImageStudio';
 import { VideoScriptStudio } from '../../components/studio/VideoScriptStudio';
-import { DocumentCanvas } from '../../components/studio/DocumentCanvas';
+import { Link } from 'react-router-dom';
 import { SpreadsheetStudio } from '../../components/studio/SpreadsheetStudio';
 import '../../components/studio/StudioStyles.css';
 
@@ -313,7 +313,22 @@ export const UserContentBuildersPage: React.FC = () => {
 
       {activeStudioTab === 'images' && <ImageStudio />}
       {activeStudioTab === 'video' && <VideoScriptStudio />}
-      {activeStudioTab === 'canvas' && <DocumentCanvas />}
+      {activeStudioTab === 'canvas' && (
+        <div className="glass-panel" style={{ padding: '28px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '16px' }}>
+          <div>
+            <h2 style={{ fontSize: '18px', fontWeight: '800', color: '#111625', marginBottom: '6px' }}>
+              AI Lytics for Office — Word Processor
+            </h2>
+            <p style={{ fontSize: '13.5px', color: '#5F6B85', maxWidth: '640px' }}>
+              The Rich Document Canvas has moved to its dedicated spacious workspace under AI Lytics for Office with full Word-style formatting, tables, images, links, and Find &amp; Replace.
+            </p>
+          </div>
+          <Link to="/user/office/word-processor" className="btn btn-primary">
+            <FileText size={16} />
+            <span>Open Word Processor</span>
+          </Link>
+        </div>
+      )}
       {activeStudioTab === 'spreadsheets' && <SpreadsheetStudio />}
 
       {activeStudioTab === 'templates' && (

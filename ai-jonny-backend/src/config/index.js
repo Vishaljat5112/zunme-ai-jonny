@@ -75,5 +75,16 @@ export const config = {
     scheduler: process.env.SD_SCHEDULER || 'normal',
     width: parseInt(process.env.SD_WIDTH || '512', 10),
     height: parseInt(process.env.SD_HEIGHT || '512', 10)
+  },
+  video: {
+    gatewayUrl: (process.env.VIDEO_ENGINE_URL || 'http://127.0.0.1:8100').replace(/\/+$/, ''),
+    internalKey: (process.env.VIDEO_ENGINE_INTERNAL_KEY || '').trim(),
+    requestTimeoutMs: parseInt(process.env.VIDEO_GATEWAY_TIMEOUT_MS || '15000', 10),
+    maxVideoUploadMb: parseInt(process.env.VIDEO_UPLOAD_MAX_MB || '250', 10),
+    maxSourceImageMb: parseInt(process.env.VIDEO_IMAGE_MAX_MB || '20', 10),
+    storageProvider: (process.env.VIDEO_STORAGE_PROVIDER || 'local').toLowerCase(),
+    ffmpegPath: process.env.FFMPEG_PATH || 'ffmpeg',
+    ffprobePath: process.env.FFPROBE_PATH || 'ffprobe',
+    streamTokenTtlSeconds: parseInt(process.env.VIDEO_STREAM_TOKEN_TTL_SECONDS || '900', 10)
   }
 };

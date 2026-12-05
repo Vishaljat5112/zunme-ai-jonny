@@ -4,10 +4,13 @@
 
 .charts-module-container {
   padding: 24px 32px 48px;
+  width: 100%;
   max-width: 1400px;
   margin: 0 auto;
   font-family: inherit;
   color: #111625;
+  box-sizing: border-box;
+  min-width: 0;
 }
 
 /* Header & Tabs */
