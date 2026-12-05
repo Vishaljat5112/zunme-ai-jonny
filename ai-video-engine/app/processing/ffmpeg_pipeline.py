@@ -188,7 +188,6 @@ class FFmpegPipeline:
         output_path.parent.mkdir(parents=True, exist_ok=True)
 
         from PIL import Image
-        import numpy as np
 
         with tempfile.TemporaryDirectory(prefix="zunme_frames_") as tmp_dir:
             tmp_path = Path(tmp_dir)
@@ -196,13 +195,15 @@ class FFmpegPipeline:
             for idx, frame in enumerate(frames):
                 if isinstance(frame, Image.Image):
                     pil_img = frame
-                elif isinstance(frame, np.ndarray):
-                    arr = frame
-                    if arr.dtype != np.uint8:
-                        arr = (np.clip(arr, 0.0, 1.0) * 255).astype(np.uint8)
-                    pil_img = Image.fromarray(arr)
                 else:
-                    raise FFmpegError(f"Unsupported frame type at index {idx}: {type(frame).__name__}")
+                    import numpy as np
+                    if isinstance(frame, np.ndarray):
+                        arr = frame
+                        if arr.dtype != np.uint8:
+                            arr = (np.clip(arr, 0.0, 1.0) * 255).astype(np.uint8)
+                        pil_img = Image.fromarray(arr)
+                    else:
+                        raise FFmpegError(f"Unsupported frame type at index {idx}: {type(frame).__name__}")
                 pil_img.save(tmp_path / f"frame_{idx:05d}.png")
                 count += 1
 

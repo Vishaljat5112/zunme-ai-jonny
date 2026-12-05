@@ -30,8 +30,22 @@ cp .env.example .env
 uvicorn app.main:app --host 127.0.0.1 --port 8100
 ```
 
-## GPU Worker Host Installation
-On your CUDA Linux host (or via `Dockerfile`), install the GPU inference dependencies listed in `requirements.txt` (`torch` matching CUDA 12.x, `diffusers`, `transformers`, `accelerate`, `safetensors`, `sentencepiece`, `ftfy`, `imageio`, `imageio-ffmpeg`) and ensure `ffmpeg`, `ffprobe`, and `redis-server` are installed.
+## GPU Worker Host Installation (Linux NVIDIA CUDA)
+macOS laptops without NVIDIA CUDA hardware cannot execute Wan 2.1 CUDA inference locally. Deploy `ai-video-engine/` on a Linux host with an NVIDIA GPU (10–12 GB+ VRAM for `Wan2.1-T2V-1.3B-Diffusers`; 24 GB+ VRAM for `Wan2.1-I2V-14B-480P-Diffusers`), Docker + NVIDIA Container Toolkit, or directly via Python 3.11 + CUDA 12.4:
+
+```bash
+cd ai-video-engine
+export VIDEO_ENGINE_INTERNAL_KEY="<same-secret-as-node-backend>"
+docker compose -f docker-compose.gpu.yml up -d --build
+```
+
+Then point `ai-jonny-backend/.env` at the GPU worker:
+```env
+VIDEO_ENGINE_URL=http://<gpu-host-or-private-tunnel>:8100
+VIDEO_ENGINE_INTERNAL_KEY=<same-secret>
+```
+
+For bare-metal Linux CUDA setup, install the GPU inference dependencies listed in `requirements.txt` (`torch==2.5.1` cu124, `diffusers>=0.33.1` required for `WanPipeline`/`AutoencoderKLWan`, `transformers>=4.49.0`, `accelerate>=1.3.0`, `safetensors>=0.4.5`, `sentencepiece`, `ftfy`, `imageio`, `imageio-ffmpeg`) alongside `ffmpeg`, `ffprobe`, and `redis-server`.
 
 ## Running Tests
 ```bash

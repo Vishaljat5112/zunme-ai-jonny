@@ -126,7 +126,7 @@ export function validateVideoMagicBytes(filePath) {
 }
 
 export async function inspectVideoWithFfprobe(filePath) {
-  const ffprobeBin = config.video?.ffprobePath || 'ffprobe';
+  const ffprobeBin = process.env.FFPROBE_PATH || config.video?.ffprobePath || 'ffprobe';
   try {
     const { stdout } = await execFileAsync(
       ffprobeBin,
@@ -169,6 +169,32 @@ export async function inspectVideoWithFfprobe(filePath) {
   }
 }
 
+export async function extractVideoThumbnail(filePath, thumbnailBaseName) {
+  const ffmpegBin = process.env.FFMPEG_PATH || config.video?.ffmpegPath || 'ffmpeg';
+  const thumbDir = path.resolve(VIDEO_UPLOAD_DIR, 'thumbnails');
+  if (!fs.existsSync(thumbDir)) {
+    fs.mkdirSync(thumbDir, { recursive: true });
+  }
+  const safeName = `${path.basename(thumbnailBaseName).replace(/[^a-zA-Z0-9_-]/g, '')}.jpg`;
+  const thumbPath = path.join(thumbDir, safeName);
+
+  for (const seekSec of ['0.2', '0']) {
+    try {
+      await execFileAsync(
+        ffmpegBin,
+        ['-y', '-ss', seekSec, '-i', filePath, '-vframes', '1', '-q:v', '4', thumbPath],
+        { timeout: 15000 }
+      );
+      if (fs.existsSync(thumbPath) && fs.statSync(thumbPath).size > 0) {
+        return `thumbnails/${safeName}`;
+      }
+    } catch {
+      // Fallback to t=0 or graceful skip if FFmpeg binary is absent
+    }
+  }
+  return null;
+}
+
 export const VideoService = {
   buildAssetResponse(row, userId) {
     let meta = {};
@@ -192,7 +218,10 @@ export const VideoService = {
       prompt: meta.prompt ?? null,
       jobId: meta.jobId ?? null,
       createdAt: row.created_at,
-      streamUrl: `/api/videos/assets/${encodeURIComponent(assetId)}/stream${st ? `?st=${encodeURIComponent(st)}` : ''}`
+      streamUrl: `/api/videos/assets/${encodeURIComponent(assetId)}/stream${st ? `?st=${encodeURIComponent(st)}` : ''}`,
+      thumbnailUrl: meta.thumbnailKey
+        ? `/api/videos/assets/${encodeURIComponent(assetId)}/thumbnail${st ? `?st=${encodeURIComponent(st)}` : ''}`
+        : null
     };
   },
 
@@ -337,7 +366,10 @@ export const VideoService = {
             prompt: meta.prompt ?? null,
             jobId: meta.jobId ?? null,
             createdAt: r.created_at,
-            streamUrl: `/api/videos/assets/${encodeURIComponent(r.id)}/stream${st ? `?st=${encodeURIComponent(st)}` : ''}`
+            streamUrl: `/api/videos/assets/${encodeURIComponent(r.id)}/stream${st ? `?st=${encodeURIComponent(st)}` : ''}`,
+            thumbnailUrl: meta.thumbnailKey
+              ? `/api/videos/assets/${encodeURIComponent(r.id)}/thumbnail${st ? `?st=${encodeURIComponent(st)}` : ''}`
+              : null
           };
         });
       }

@@ -23,6 +23,7 @@ from app.utils.validation import resolve_dimensions
 logger = logging.getLogger(__name__)
 
 QUEUE_KEY = "zunme:video_engine:queue"
+PROCESSING_SET_KEY = "zunme:video_engine:processing"
 JOB_KEY_PREFIX = "zunme:video_engine:job:"
 CANCEL_KEY_PREFIX = "zunme:video_engine:cancel:"
 JOB_TTL_SECONDS = 86400 * 7  # 7 days
@@ -75,12 +76,48 @@ class VideoJobManager:
         except Exception as exc:
             return False, str(exc)
 
+    def recover_interrupted_jobs(self) -> int:
+        """Recover any job left in 'processing' if the previous worker crashed or restarted."""
+        client = self._get_redis()
+        recovered = 0
+        interrupted_ids = list(client.smembers(PROCESSING_SET_KEY) or [])
+        for job_id in interrupted_ids:
+            client.srem(PROCESSING_SET_KEY, job_id)
+            raw = client.get(f"{JOB_KEY_PREFIX}{job_id}")
+            if not raw:
+                continue
+            record = json.loads(raw)
+            if record.get("status") != "processing":
+                continue
+            retry_count = int(record.get("recovery_count") or 0)
+            if retry_count < 1:
+                record["recovery_count"] = retry_count + 1
+                record["status"] = "queued"
+                record["progress"] = 0
+                record["status_message"] = "Re-queued automatically after worker restart"
+                record["updated_at"] = _utc_now()
+                self._save_job_record(record)
+                client.rpush(QUEUE_KEY, job_id)
+            else:
+                record["status"] = "failed"
+                record["status_message"] = "Video generation interrupted after worker restart"
+                record["error"] = "Worker restarted repeatedly while processing this job."
+                record["updated_at"] = _utc_now()
+                record["completed_at"] = record["updated_at"]
+                self._save_job_record(record)
+            recovered += 1
+        if recovered:
+            logger.warning("Recovered %d interrupted video job(s) from prior worker run.", recovered)
+        return recovered
+
     def start_workers(self) -> bool:
         """Start background GPU worker threads only if Redis is reachable."""
         ok, err = self.check_redis_health()
         if not ok:
             logger.warning("Redis unavailable (%s); GPU worker threads not started.", err)
             return False
+
+        self.recover_interrupted_jobs()
 
         if any(t.is_alive() for t in self._worker_threads):
             return True
@@ -232,6 +269,8 @@ class VideoJobManager:
         params = record.get("params") or {}
         model_key = record["model"]
         job_type = record["job_type"]
+        client = self._get_redis()
+        client.sadd(PROCESSING_SET_KEY, job_id)
 
         self._update_job(job_id, status="processing", progress=5, status_message=f"Preparing model {model_key}")
 
@@ -345,3 +384,8 @@ class VideoJobManager:
                 error=str(exc),
                 completed_at=_utc_now(),
             )
+        finally:
+            try:
+                self._get_redis().srem(PROCESSING_SET_KEY, job_id)
+            except Exception:
+                pass

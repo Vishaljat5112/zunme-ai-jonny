@@ -104,6 +104,9 @@ export const VideoProjectService = {
       createdAt: row.created_at,
       streamUrl: isVideo
         ? `/api/videos/assets/${encodeURIComponent(row.id)}/stream${st ? `?st=${encodeURIComponent(st)}` : ''}`
+        : null,
+      thumbnailUrl: meta.thumbnailKey
+        ? `/api/videos/assets/${encodeURIComponent(row.id)}/thumbnail${st ? `?st=${encodeURIComponent(st)}` : ''}`
         : null
     };
   },

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { PNG } from 'pngjs';
 import { createApp } from '../app.js';
@@ -43,7 +43,29 @@ function createValidPngBuffer(width = 256, height = 256) {
   return PNG.sync.write(png);
 }
 
+let cachedRealMp4 = null;
+
 function createValidMp4HeaderBytes(totalLength = 4096) {
+  if (!cachedRealMp4) {
+    const ffmpegCandidates = [process.env.FFMPEG_PATH, '/opt/homebrew/bin/ffmpeg', 'ffmpeg'].filter(Boolean);
+    for (const bin of ffmpegCandidates) {
+      try {
+        const tmpMp4 = `/tmp/zunme_test_clip_${process.pid}.mp4`;
+        execFileSync(
+          bin,
+          ['-y', '-f', 'lavfi', '-i', 'testsrc=duration=1.5:size=320x240:rate=16', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', tmpMp4],
+          { stdio: 'ignore', timeout: 15000 }
+        );
+        if (fs.existsSync(tmpMp4) && fs.statSync(tmpMp4).size > 1024) {
+          cachedRealMp4 = fs.readFileSync(tmpMp4);
+          fs.unlinkSync(tmpMp4);
+          break;
+        }
+      } catch {}
+    }
+  }
+  if (cachedRealMp4) return cachedRealMp4;
+
   const buf = Buffer.alloc(totalLength);
   // ISO BMFF ftyp box: size (20) + 'ftyp' + 'isom'
   buf.writeUInt32BE(20, 0);
@@ -142,6 +164,10 @@ after(async () => {
             const p = path.join(VIDEO_UPLOAD_DIR, path.basename(meta.filename));
             if (fs.existsSync(p)) fs.unlinkSync(p);
             if (fs.existsSync(`${p}.meta.json`)) fs.unlinkSync(`${p}.meta.json`);
+          }
+          if (meta.thumbnailKey) {
+            const tp = path.join(VIDEO_UPLOAD_DIR, 'thumbnails', path.basename(meta.thumbnailKey));
+            if (fs.existsSync(tp)) fs.unlinkSync(tp);
           }
         } catch {}
       }
@@ -318,10 +344,20 @@ describe('MP-03 Video Creation Studio API & Security Suite', () => {
     });
     assert.equal(rangeRes.status, 206);
     assert.equal(rangeRes.headers.get('accept-ranges'), 'bytes');
-    assert.equal(rangeRes.headers.get('content-range'), 'bytes 0-15/4096');
+    assert.equal(rangeRes.headers.get('content-range'), `bytes 0-15/${mp4Bytes.length}`);
     assert.equal(rangeRes.headers.get('content-length'), '16');
     const sliceBuf = Buffer.from(await rangeRes.arrayBuffer());
     assert.deepEqual(sliceBuf, mp4Bytes.subarray(0, 16));
+
+    if (upData.ffprobeAvailable && upData.asset.thumbnailUrl) {
+      const thumbRes = await fetch(`${baseUrl.replace(/\/api$/, '')}${upData.asset.thumbnailUrl}`);
+      assert.equal(thumbRes.status, 200);
+      assert.equal(thumbRes.headers.get('content-type')?.includes('image/jpeg'), true);
+      const crossThumb = await fetch(`${baseUrl}/videos/assets/${assetId}/thumbnail`, {
+        headers: { Authorization: `Bearer ${tokenB}` }
+      });
+      assert.equal(crossThumb.status, 404);
+    }
 
     // Signed ?st= stream URL works for HTML5 <video src=...> without Bearer header
     const signedUrl = `${baseUrl.replace(/\/api$/, '')}${upData.asset.streamUrl}`;
@@ -329,7 +365,7 @@ describe('MP-03 Video Creation Studio API & Security Suite', () => {
       headers: { Range: 'bytes=100-199' }
     });
     assert.equal(signedRangeRes.status, 206);
-    assert.equal(signedRangeRes.headers.get('content-range'), 'bytes 100-199/4096');
+    assert.equal(signedRangeRes.headers.get('content-range'), `bytes 100-199/${mp4Bytes.length}`);
     const signedSlice = Buffer.from(await signedRangeRes.arrayBuffer());
     assert.deepEqual(signedSlice, mp4Bytes.subarray(100, 200));
 

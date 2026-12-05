@@ -6,6 +6,7 @@ import { VIDEO_UPLOAD_DIR } from '../middleware/videoUploadMiddleware.js';
 import { VideoGatewayClient, VideoGatewayError } from '../services/video/videoGatewayClient.js';
 import {
   VideoService,
+  extractVideoThumbnail,
   inspectVideoWithFfprobe,
   validateImageFileContent,
   validateVideoMagicBytes,
@@ -52,6 +53,33 @@ function handleControllerError(res, err, fallbackMsg) {
     success: false,
     error: err?.message || fallbackMsg
   });
+}
+
+async function resolveAuthorizedStreamAsset(req, res, assetId) {
+  let effectiveUserId = null;
+  let isAdmin = false;
+
+  if (req.user && !req.user.isGuest && req.user.id) {
+    effectiveUserId = req.user.id;
+    isAdmin = req.user.role === 'ADMIN' || req.user.role === 'SUPER_ADMIN';
+  } else if (typeof req.query?.st === 'string') {
+    const verified = verifyVideoStreamToken(req.query.st, assetId);
+    if (!verified) {
+      res.status(401).json({ success: false, error: 'Invalid or expired video stream token.' });
+      return null;
+    }
+    effectiveUserId = verified.userId;
+  } else {
+    res.status(401).json({ success: false, error: 'Authentication required to stream video.' });
+    return null;
+  }
+
+  const found = await VideoService.getOwnedVideoAsset(assetId, isAdmin ? null : effectiveUserId);
+  if (!found) {
+    res.status(404).json({ success: false, error: 'Video asset not found.' });
+    return null;
+  }
+  return found;
 }
 
 async function streamVideoFileOrBuffer(req, res, { storageProvider, storageKey, filename, mimeType, download = false }) {
@@ -431,6 +459,11 @@ export const VideoController = {
         req.file.originalname ||
         'Uploaded Video';
 
+      const thumbKey = await extractVideoThumbnail(
+        filePath,
+        path.parse(req.file.filename).name
+      );
+
       const asset = await VideoService.createVideoAssetRecord({
         userId: req.user.id,
         projectId: ownedProjectId || null,
@@ -443,7 +476,8 @@ export const VideoController = {
         height: probeMeta.height,
         fps: probeMeta.fps,
         durationSeconds: probeMeta.durationSeconds,
-        codec: probeMeta.codec
+        codec: probeMeta.codec,
+        thumbnailKey: thumbKey
       });
 
       await VideoService.recordUsage(req.user.id, 'VIDEO_UPLOAD', {
@@ -492,7 +526,12 @@ export const VideoController = {
             gatewayJob.output_asset.storage_key
           );
           const localFilename = `gen_${Date.now()}_${crypto.randomBytes(8).toString('hex')}.mp4`;
-          fs.writeFileSync(path.join(VIDEO_UPLOAD_DIR, localFilename), buffer);
+          const localGenPath = path.join(VIDEO_UPLOAD_DIR, localFilename);
+          fs.writeFileSync(localGenPath, buffer);
+          const localThumbKey = await extractVideoThumbnail(
+            localGenPath,
+            path.parse(localFilename).name
+          );
 
           const meta = gatewayJob.output_asset.metadata || {};
           asset = await VideoService.createVideoAssetRecord({
@@ -512,7 +551,7 @@ export const VideoController = {
             prompt: ownership.prompt,
             jobId,
             engineStorageKey: gatewayJob.output_asset.storage_key,
-            thumbnailKey: gatewayJob.output_asset.thumbnail_key || null
+            thumbnailKey: localThumbKey || gatewayJob.output_asset.thumbnail_key || null
           });
 
           VideoService.updateJobOwnershipRecord(jobId, { persistedAssetId: asset.id });
@@ -605,26 +644,8 @@ export const VideoController = {
   async streamAsset(req, res) {
     try {
       const { assetId } = req.params;
-      let effectiveUserId = null;
-      let isAdmin = false;
-
-      if (req.user && !req.user.isGuest && req.user.id) {
-        effectiveUserId = req.user.id;
-        isAdmin = req.user.role === 'ADMIN' || req.user.role === 'SUPER_ADMIN';
-      } else if (typeof req.query?.st === 'string') {
-        const verified = verifyVideoStreamToken(req.query.st, assetId);
-        if (!verified) {
-          return res.status(401).json({ success: false, error: 'Invalid or expired video stream token.' });
-        }
-        effectiveUserId = verified.userId;
-      } else {
-        return res.status(401).json({ success: false, error: 'Authentication required to stream video.' });
-      }
-
-      const found = await VideoService.getOwnedVideoAsset(assetId, isAdmin ? null : effectiveUserId);
-      if (!found) {
-        return res.status(404).json({ success: false, error: 'Video asset not found.' });
-      }
+      const found = await resolveAuthorizedStreamAsset(req, res, assetId);
+      if (!found) return;
 
       const storageProvider = found.meta.storageProvider || 'local';
       const storageKey = found.meta.storageKey || path.basename(found.meta.filename || '');
@@ -646,6 +667,32 @@ export const VideoController = {
       });
     } catch (err) {
       return handleControllerError(res, err, 'Failed to stream video.');
+    }
+  },
+
+  /**
+   * GET /api/videos/assets/:assetId/thumbnail
+   */
+  async streamThumbnail(req, res) {
+    try {
+      const { assetId } = req.params;
+      const found = await resolveAuthorizedStreamAsset(req, res, assetId);
+      if (!found) return;
+
+      const thumbKey = found.meta.thumbnailKey;
+      if (!thumbKey) {
+        return res.status(404).json({ success: false, error: 'Video thumbnail not available.' });
+      }
+      const thumbPath = path.resolve(VIDEO_UPLOAD_DIR, path.normalize(String(thumbKey)).replace(/^\/+/, ''));
+      if (!thumbPath.startsWith(VIDEO_UPLOAD_DIR + path.sep) || !fs.existsSync(thumbPath)) {
+        return res.status(404).json({ success: false, error: 'Video thumbnail not found.' });
+      }
+
+      res.setHeader('Content-Type', 'image/jpeg');
+      res.setHeader('Cache-Control', 'private, max-age=300');
+      return fs.createReadStream(thumbPath).pipe(res);
+    } catch (err) {
+      return handleControllerError(res, err, 'Failed to load video thumbnail.');
     }
   },
 
@@ -769,6 +816,11 @@ export const VideoController = {
         return res.status(400).json({ success: false, error: probeErr.message || 'Invalid video file.' });
       }
 
+      const thumbKey = await extractVideoThumbnail(
+        filePath,
+        path.parse(req.file.filename).name
+      );
+
       const stored = await VideoStorageService.saveUploadedFile({
         localTempPath: filePath,
         originalName: req.file.originalname,
@@ -795,7 +847,8 @@ export const VideoController = {
         fps: probeMeta.fps,
         durationSeconds: probeMeta.durationSeconds,
         codec: probeMeta.codec,
-        metadataSource: probeMeta.ffprobeAvailable ? 'ffprobe' : 'magic-bytes'
+        metadataSource: probeMeta.ffprobeAvailable ? 'ffprobe' : 'magic-bytes',
+        metadata: thumbKey ? { thumbnailKey: thumbKey } : {}
       });
 
       await VideoService.recordUsage(req.user.id, 'VIDEO_UPLOAD', {

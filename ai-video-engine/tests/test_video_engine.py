@@ -269,3 +269,118 @@ def test_export_endpoint_auth_and_honest_503_without_ffmpeg(tmp_path: Path):
         )
         assert r_export.status_code == 503
         assert "FFmpeg" in r_export.json()["detail"]
+
+
+def test_real_ffmpeg_encode_thumbnail_and_export_endpoint(tmp_path: Path):
+    import shutil
+    import pytest
+
+    ffmpeg_bin = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
+    ffprobe_bin = shutil.which("ffprobe") or "/opt/homebrew/bin/ffprobe"
+    if not Path(ffmpeg_bin).exists() or not Path(ffprobe_bin).exists():
+        pytest.skip("FFmpeg/FFprobe binaries unavailable on host")
+
+    settings = Settings(
+        _env_file=None,
+        video_engine_internal_key="test-super-secret-internal-key-123456",
+        video_storage_provider="local",
+        video_storage_path=str(tmp_path / "storage"),
+        model_cache_dir=str(tmp_path / "models"),
+        redis_url="redis://127.0.0.1:6399/0",
+        ffmpeg_path=ffmpeg_bin,
+        ffprobe_path=ffprobe_bin,
+    )
+    ff = FFmpegPipeline(ffmpeg_path=ffmpeg_bin, ffprobe_path=ffprobe_bin)
+    frames = [Image.new("RGB", (320, 240), color=(i * 10 % 255, 86, 207)) for i in range(16)]
+    encoded_mp4 = tmp_path / "source.mp4"
+    ff.encode_frames_to_mp4(frames, encoded_mp4, fps=16)
+    meta = ff.validate_video(encoded_mp4, expected_width=320, expected_height=240)
+    assert meta.width == 320
+    assert meta.height == 240
+    assert meta.duration_seconds > 0.5
+
+    thumb = tmp_path / "thumb.jpg"
+    ff.extract_thumbnail(encoded_mp4, thumb, timestamp_seconds=0.1)
+    assert thumb.exists() and thumb.stat().st_size > 100
+
+    app = create_app(settings_override=settings)
+    headers = {"X-Internal-Key": settings.video_engine_internal_key}
+    with TestClient(app) as client:
+        r_exp = client.post(
+            "/v1/process/export",
+            headers=headers,
+            files={"file": ("source.mp4", encoded_mp4.read_bytes(), "video/mp4")},
+            data={
+                "trim_start_sec": "0.1",
+                "trim_end_sec": "0.8",
+                "resolution": "480p",
+                "aspect_ratio": "16:9",
+                "fps": "24",
+            },
+        )
+        assert r_exp.status_code == 200
+        out_ref = r_exp.json()
+        assert out_ref["size_bytes"] > 1000
+        assert out_ref["metadata"]["width"] == 832
+        assert out_ref["metadata"]["height"] == 480
+
+
+def test_real_redis_fifo_cancel_and_crash_recovery(tmp_path: Path):
+    import pytest
+    import redis
+    from app.queue.worker import PROCESSING_SET_KEY, QUEUE_KEY, VideoJobManager
+    from app.runners.registry import ModelRegistry
+
+    redis_url = "redis://127.0.0.1:6379/15"
+    try:
+        r = redis.Redis.from_url(redis_url, decode_responses=True, socket_connect_timeout=1)
+        r.ping()
+    except Exception:
+        pytest.skip("Local Redis unavailable on 127.0.0.1:6379")
+
+    r.flushdb()
+    try:
+        settings = Settings(
+            _env_file=None,
+            video_engine_internal_key="test-super-secret-internal-key-123456",
+            video_storage_provider="local",
+            video_storage_path=str(tmp_path / "storage"),
+            model_cache_dir=str(tmp_path / "models"),
+            redis_url=redis_url,
+            ffmpeg_path="ffmpeg",
+            ffprobe_path="ffprobe",
+        )
+        mgr = VideoJobManager(
+            settings=settings,
+            storage=LocalStorageBackend(tmp_path / "storage"),
+            ffmpeg=FFmpegPipeline(),
+            registry=ModelRegistry(settings),
+        )
+        ok, err = mgr.check_redis_health()
+        assert ok is True and err is None
+
+        # Simulate FIFO enqueue without running GPU worker thread
+        j1 = mgr.enqueue_job(job_type="t2v", model="wan-t2v-1.3b", params={"prompt": "first job"})
+        j2 = mgr.enqueue_job(job_type="t2v", model="wan-t2v-1.3b", params={"prompt": "second job"})
+        # Cleanly stop immediately so worker thread doesn't consume GPU-less items mid-assertion
+        mgr.stop_workers()
+
+        fetched1 = mgr.get_job(j1.job_id)
+        assert fetched1 is not None
+        assert fetched1.job_id == j1.job_id
+
+        # Test cancellation on queued job
+        cancelled = mgr.cancel_job(j2.job_id)
+        assert cancelled is not None
+        assert cancelled.status == "cancelled"
+
+        # Simulate crashed mid-processing job & verify recover_interrupted_jobs() re-queues cleanly
+        mgr._update_job(j1.job_id, status="processing", progress=45, status_message="Denoising")
+        r.sadd(PROCESSING_SET_KEY, j1.job_id)
+        recovered_count = mgr.recover_interrupted_jobs()
+        assert recovered_count == 1
+        rec_job = mgr.get_job(j1.job_id)
+        assert rec_job is not None and rec_job.status == "queued"
+        assert r.lindex(QUEUE_KEY, -1) == j1.job_id
+    finally:
+        r.flushdb()

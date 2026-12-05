@@ -26,6 +26,7 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({ asset }) => {
 
   const streamSrc = asset ? apiClient.resolveVideoStreamUrl(asset.streamUrl) : '';
   const downloadSrc = asset ? apiClient.resolveVideoStreamUrl(asset.streamUrl, true) : '';
+  const thumbnailSrc = asset?.thumbnailUrl ? apiClient.resolveVideoStreamUrl(asset.thumbnailUrl) : '';
 
   useEffect(() => {
     setIsPlaying(false);
@@ -130,6 +131,7 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({ asset }) => {
           ref={videoRef}
           key={streamSrc}
           src={streamSrc}
+          poster={thumbnailSrc || undefined}
           className="video-player-element"
           playsInline
           preload="metadata"

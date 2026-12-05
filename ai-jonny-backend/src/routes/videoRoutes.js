@@ -17,8 +17,9 @@ videoRoutes.get('/jobs/:jobId', requireAuth, VideoController.getJobStatus);
 videoRoutes.post('/jobs/:jobId/cancel', requireAuth, VideoController.cancelJob);
 videoRoutes.get('/assets/:assetId', requireAuth, VideoController.getAsset);
 
-// Range-enabled streaming (validates Bearer JWT or short-lived HMAC stream token)
+// Range-enabled streaming & thumbnail retrieval (validates Bearer JWT or short-lived HMAC stream token)
 videoRoutes.get('/assets/:assetId/stream', VideoController.streamAsset);
+videoRoutes.get('/assets/:assetId/thumbnail', VideoController.streamThumbnail);
 
 // MP-04 Authenticated Video Projects
 videoRoutes.post('/projects', requireAuth, VideoController.createProject);

@@ -1,0 +1,52 @@
+services:
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - video_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  video-ai-engine:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "8100:8100"
+    environment:
+      VIDEO_ENGINE_HOST: "0.0.0.0"
+      VIDEO_ENGINE_PORT: "8100"
+      VIDEO_ENGINE_INTERNAL_KEY: "${VIDEO_ENGINE_INTERNAL_KEY:?VIDEO_ENGINE_INTERNAL_KEY must be set}"
+      REDIS_URL: "redis://redis:6379/0"
+      VIDEO_GPU_CONCURRENCY: "1"
+      VIDEO_STORAGE_PROVIDER: "${VIDEO_STORAGE_PROVIDER:-local}"
+      VIDEO_STORAGE_PATH: "/data/storage"
+      MODEL_CACHE_DIR: "/data/models"
+      WAN_MODEL_ID: "${WAN_MODEL_ID:-Wan-AI/Wan2.1-T2V-1.3B-Diffusers}"
+      WAN_I2V_MODEL_ID: "${WAN_I2V_MODEL_ID:-Wan-AI/Wan2.1-I2V-14B-480P-Diffusers}"
+      HUNYUAN_ENABLED: "${HUNYUAN_ENABLED:-false}"
+      FFMPEG_PATH: "ffmpeg"
+      FFPROBE_PATH: "ffprobe"
+    volumes:
+      - video_model_cache:/data/models
+      - video_asset_storage:/data/storage
+    depends_on:
+      redis:
+        condition: service_healthy
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+volumes:
+  video_redis_data:
+  video_model_cache:
+  video_asset_storage:

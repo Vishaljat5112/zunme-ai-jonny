@@ -288,6 +288,7 @@ export interface VideoAsset {
   jobId: string | null;
   createdAt: string;
   streamUrl: string;
+  thumbnailUrl?: string | null;
 }
 
 export interface VideoJobStatus {

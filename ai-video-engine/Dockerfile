@@ -18,7 +18,7 @@ COPY requirements.txt .
 RUN python3.11 -m pip install --upgrade pip && \
     python3.11 -m pip install -r requirements.txt && \
     python3.11 -m pip install --index-url https://download.pytorch.org/whl/cu124 torch==2.5.1 && \
-    python3.11 -m pip install diffusers==0.32.2 transformers==4.47.1 accelerate==1.2.1 safetensors==0.4.5 sentencepiece==0.2.0 ftfy==6.3.1 imageio==2.36.1 imageio-ffmpeg==0.5.1
+    python3.11 -m pip install "diffusers>=0.33.1" "transformers>=4.49.0" "accelerate>=1.3.0" "safetensors>=0.4.5" "huggingface_hub>=0.28.0" sentencepiece==0.2.0 ftfy==6.3.1 imageio==2.36.1 imageio-ffmpeg==0.5.1
 
 COPY app ./app
 COPY .env.example ./.env.example
