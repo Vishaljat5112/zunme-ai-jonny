@@ -10,8 +10,8 @@ if (!fs.existsSync(config.upload.dir)) {
 }
 
 const ALLOWED_EXTENSIONS = new Set([
-  // Images
-  '.jpg', '.jpeg', '.png', '.gif', '.webp', '.svg',
+  // Images (SVG excluded to prevent script/XSS payloads)
+  '.jpg', '.jpeg', '.png', '.gif', '.webp',
   // Audio
   '.mp3', '.wav', '.ogg', '.m4a', '.webm',
   // Video
@@ -51,13 +51,22 @@ const storage = multer.diskStorage({
 const fileFilter = (req, file, cb) => {
   const rawExt = path.extname(file.originalname).toLowerCase();
 
-  // Block dangerous executable extensions
-  const blockedExtensions = ['.exe', '.bat', '.cmd', '.sh', '.php', '.phtml', '.js', '.mjs', '.vbs', '.scr'];
+  // Block dangerous executable & active-script extensions
+  const blockedExtensions = ['.exe', '.bat', '.cmd', '.sh', '.php', '.phtml', '.js', '.mjs', '.vbs', '.scr', '.svg', '.html', '.htm', '.xhtml'];
   if (blockedExtensions.includes(rawExt)) {
     const err = new Error(`File type '${rawExt}' is forbidden for security.`);
     err.status = 400;
     err.statusCode = 400;
     err.code = 'INVALID_FILE_TYPE';
+    return cb(err, false);
+  }
+
+  const mimeLower = String(file.mimetype || '').toLowerCase();
+  if (mimeLower === 'image/svg+xml' || mimeLower.includes('svg') || mimeLower === 'text/html' || mimeLower === 'application/xhtml+xml') {
+    const err = new Error(`MIME type '${file.mimetype}' is forbidden for security.`);
+    err.status = 400;
+    err.statusCode = 400;
+    err.code = 'INVALID_MIME_TYPE';
     return cb(err, false);
   }
 
